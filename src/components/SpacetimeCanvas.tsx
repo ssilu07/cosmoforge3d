@@ -1,11 +1,59 @@
 // ============================================================================
-// CosmoForge Web: High-Performance Spacetime & Orbital Canvas Renderer
-// Conforms to Technical Specifications Section 1, 2, 3, 5
+// CosmoForge Web: True 3D WebGL (Three.js) Spacetime & Orbital Renderer
+// Features:
+//  - Interactive 3D Orbit Camera (Yaw, Pitch, Zoom, Pan & Smooth Body Follow)
+//  - Procedural 3D PBR Planet Textures, Bump Maps, Rotating Clouds & City Lights
+//  - Real 3D Deformed Spacetime Gravity Funnel with Heatmap Vertex Coloring
+//  - Volumetric Solar Corona, Relativistic Black Hole Disk & Pulsar Beams
+//  - 3D Particle Collision Explosions & Expanding Shockwave Rings
+//  - Razor-Sharp Projected 3D-to-2D Tactical HUD Overlay & Slingshot Raycaster
 // ============================================================================
 
-import React, { useRef, useEffect, useState, useCallback } from 'react';
+import React, { useRef, useEffect, useState, useCallback, forwardRef, useImperativeHandle } from 'react';
+import * as THREE from 'three';
 import { CelestialBodyData, Vector2D } from '../types';
 import { GravityEngine } from '../engine/GravityEngine';
+import {
+  getPlanetTextures,
+  getPlanetaryRingTexture,
+  getGlowSpriteTexture,
+} from '../engine/ProceduralPlanetTextures';
+import {
+  Camera,
+  Compass,
+  Eye,
+  Focus,
+  Layers,
+  Maximize2,
+  Move3d,
+  Sparkles,
+} from 'lucide-react';
+
+export interface ExplosionEventData {
+  id: string;
+  x: number;
+  y: number;
+  color: string;
+  radius: number;
+  type: 'collision' | 'roche' | 'supernova';
+  label?: string;
+}
+
+export interface CaptureCompositeOptions {
+  includeHud?: boolean;
+  caption?: string;
+  telemetrySummary?: string;
+  showWatermark?: boolean;
+}
+
+export interface SpacetimeCanvasHandle {
+  captureCompositeDataUrl: (options?: CaptureCompositeOptions) => string | null;
+  startCompositeRecording: (
+    fps?: number,
+    options?: CaptureCompositeOptions
+  ) => { stream: MediaStream; stop: () => void } | null;
+  applyCameraPreset: (preset: 'cinema' | 'funnel' | 'top' | 'closeup') => void;
+}
 
 interface SpacetimeCanvasProps {
   bodies: CelestialBodyData[];
@@ -17,9 +65,43 @@ interface SpacetimeCanvasProps {
   showVelocityVectors: boolean;
   isSlingshotActive: boolean;
   onSlingshotLaunch: (pos: Vector2D, vel: Vector2D) => void;
+  explosions?: ExplosionEventData[];
+  autoOrbit?: boolean;
+  hideBottomDock?: boolean;
+  hideHudLabels?: boolean;
+  showHabitableZone?: boolean;
+  showRocheOverlay?: boolean;
 }
 
-export const SpacetimeCanvas: React.FC<SpacetimeCanvasProps> = ({
+interface BodyMeshRecord {
+  group: THREE.Group;
+  sphere: THREE.Mesh;
+  clouds?: THREE.Mesh;
+  atmosphere?: THREE.Mesh;
+  ringMesh?: THREE.Mesh;
+  accretionDisk?: THREE.Mesh;
+  pulsarCone1?: THREE.Mesh;
+  pulsarCone2?: THREE.Mesh;
+  coronaSprite?: THREE.Sprite;
+  pointLight?: THREE.PointLight;
+  trailLine: THREE.Line;
+  plumbLine: THREE.Line;
+  lastRingState?: boolean;
+  bodyType: string;
+}
+
+interface ActiveExplosion3D {
+  id: string;
+  group: THREE.Group;
+  points: THREE.Points;
+  velocities: Float32Array;
+  shockwave: THREE.Mesh;
+  flashLight: THREE.PointLight;
+  age: number;
+  maxAge: number;
+}
+
+export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvasProps>(({
   bodies,
   selectedBodyId,
   onSelectBody,
@@ -29,494 +111,1831 @@ export const SpacetimeCanvas: React.FC<SpacetimeCanvasProps> = ({
   showVelocityVectors,
   isSlingshotActive,
   onSlingshotLaunch,
-}) => {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
+  explosions = [],
+  autoOrbit = false,
+  hideBottomDock = false,
+  hideHudLabels = false,
+  showHabitableZone = false,
+  showRocheOverlay = false,
+}, ref) => {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const hudCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Camera State
-  const [camera, setCamera] = useState<{ x: number; y: number; zoom: number }>({
-    x: 0,
-    y: 0,
-    zoom: 6.0,
+  // Camera Preset & Visual Scale UI State
+  const [cameraFollow, setCameraFollow] = useState<boolean>(false);
+  const [heroScale, setHeroScale] = useState<boolean>(true);
+  const [activeCamPreset, setActiveCamPreset] = useState<'cinema' | 'funnel' | 'top' | 'closeup'>('cinema');
+
+  // Mutable refs for 60 FPS loop access without recreating Three.js scene
+  const bodiesRef = useRef<CelestialBodyData[]>(bodies);
+  bodiesRef.current = bodies;
+
+  const selectedIdRef = useRef<string | null>(selectedBodyId);
+  selectedIdRef.current = selectedBodyId;
+
+  const showTrajRef = useRef<boolean>(showTrajectories);
+  showTrajRef.current = showTrajectories;
+
+  const showGridRef = useRef<boolean>(showSpacetimeGrid);
+  showGridRef.current = showSpacetimeGrid;
+
+  const showVelRef = useRef<boolean>(showVelocityVectors);
+  showVelRef.current = showVelocityVectors;
+
+  const isSlingshotRef = useRef<boolean>(isSlingshotActive);
+  isSlingshotRef.current = isSlingshotActive;
+
+  const cameraFollowRef = useRef<boolean>(cameraFollow);
+  cameraFollowRef.current = cameraFollow;
+
+  const heroScaleRef = useRef<boolean>(heroScale);
+  heroScaleRef.current = heroScale;
+
+  const autoOrbitRef = useRef<boolean>(autoOrbit);
+  autoOrbitRef.current = autoOrbit;
+
+  const hideHudLabelsRef = useRef<boolean>(hideHudLabels);
+  hideHudLabelsRef.current = hideHudLabels;
+
+  const showHzRef = useRef<boolean>(showHabitableZone);
+  showHzRef.current = showHabitableZone;
+
+  const showRocheRef = useRef<boolean>(showRocheOverlay);
+  showRocheRef.current = showRocheOverlay;
+
+  // 3D Spherical Orbit Camera State
+  const camSphericalRef = useRef({
+    yaw: -0.55, // Horizontal angle (radians)
+    pitch: 0.62, // Vertical elevation angle (radians: ~35 deg)
+    distance: 235.0, // Distance from target
+    target: new THREE.Vector3(0, 0, 0),
+    desiredYaw: -0.55,
+    desiredPitch: 0.62,
+    desiredDistance: 235.0,
+    desiredTarget: new THREE.Vector3(0, 0, 0),
   });
 
-  // Dragging & Interaction State
-  const isDraggingCamRef = useRef(false);
-  const dragStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
-  const camStartRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  // Mouse / Touch Pointer interaction state
+  const pointerStateRef = useRef({
+    isOrbiting: false,
+    isPanning: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    movedDist: 0,
+    slingshotStartWorld: null as Vector2D | null,
+    slingshotCurrWorld: null as Vector2D | null,
+    hoverWorld: null as Vector2D | null,
+  });
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchDistRef = useRef<number | null>(null);
 
-  // Slingshot State
-  const slingshotStartRef = useRef<Vector2D | null>(null);
-  const slingshotCurrentRef = useRef<Vector2D | null>(null);
+  // Three.js core object refs
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const sceneRef = useRef<THREE.Scene | null>(null);
+  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
+  const spawnedExplosionIdsRef = useRef<Set<string>>(new Set());
+  const activeExplosionsRef = useRef<ActiveExplosion3D[]>([]);
 
-  // Convert screen to simulation world coordinates
-  const screenToWorld = useCallback(
-    (sx: number, sy: number): Vector2D => {
-      const canvas = canvasRef.current;
-      if (!canvas) return { x: 0, y: 0 };
-      const cx = canvas.width / 2;
-      const cy = canvas.height / 2;
-      return {
-        x: (sx - cx) / camera.zoom + camera.x,
-        y: (sy - cy) / camera.zoom + camera.y,
-      };
-    },
-    [camera]
-  );
-
-  // Convert simulation world to screen coordinates
-  const worldToScreen = useCallback(
-    (wx: number, wy: number): Vector2D => {
-      const canvas = canvasRef.current;
-      if (!canvas) return { x: 0, y: 0 };
-      const cx = canvas.width / 2;
-      const cy = canvas.height / 2;
-      return {
-        x: (wx - camera.x) * camera.zoom + cx,
-        y: (wy - camera.y) * camera.zoom + cy,
-      };
-    },
-    [camera]
-  );
-
-  // Handle Mouse Wheel Zoom
-  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
-    e.preventDefault();
-    const zoomFactor = e.deltaY < 0 ? 1.15 : 0.85;
-    setCamera((prev) => ({
-      ...prev,
-      zoom: Math.max(0.05, Math.min(prev.zoom * zoomFactor, 200.0)),
-    }));
-  };
-
-  // Handle Mouse Down
-  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
-    const worldPos = screenToWorld(sx, sy);
-
-    if (isSlingshotActive) {
-      slingshotStartRef.current = worldPos;
-      slingshotCurrentRef.current = worldPos;
-      return;
+  // Compute visual radius so planets look detailed and 3D in Hero Scale mode
+  const getVisualRadius = useCallback((b: CelestialBodyData, isHero: boolean): number => {
+    if (!isHero) return Math.max(0.5, b.radius);
+    switch (b.type) {
+      case 'star':
+      case 'hypergiant':
+        return b.radius * 1.3;
+      case 'black_hole':
+        return b.radius * 1.8;
+      case 'gas_giant':
+        return b.radius * 2.3;
+      case 'terrestrial':
+        return b.radius * 2.8;
+      case 'spacecraft':
+        return Math.max(1.25, b.radius * 2.4);
+      case 'moon':
+      case 'asteroid':
+        return Math.max(1.1, b.radius * 3.2);
+      case 'pulsar':
+        return Math.max(1.8, b.radius * 2.2);
+      default:
+        return b.radius * 2.0;
     }
+  }, []);
 
-    // Check if clicked near an existing celestial body
-    let clickedId: string | null = null;
-    let minDist = 20 / camera.zoom; // 20px hit radius
-
-    for (const b of bodies) {
-      if (b.isDestroyed) continue;
-      const dx = b.position.x - worldPos.x;
-      const dy = b.position.y - worldPos.y;
-      const d = Math.sqrt(dx * dx + dy * dy);
-      if (d < Math.max(b.radius, minDist)) {
-        minDist = d;
-        clickedId = b.id;
+  // Camera Preset Switcher
+  const applyCameraPreset = useCallback((preset: 'cinema' | 'funnel' | 'top' | 'closeup') => {
+    setActiveCamPreset(preset);
+    const cam = camSphericalRef.current;
+    if (preset === 'cinema') {
+      setCameraFollow(false);
+      cam.desiredPitch = 0.62; // ~35 deg 3D angle
+      cam.desiredYaw = -0.55;
+      cam.desiredDistance = 235;
+      cam.desiredTarget.set(0, 0, 0);
+    } else if (preset === 'funnel') {
+      setCameraFollow(false);
+      cam.desiredPitch = 0.22; // Low side profile (~12.5 deg) to inspect 3D gravity funnel depth
+      cam.desiredYaw = -0.35;
+      cam.desiredDistance = 210;
+      cam.desiredTarget.set(0, -10, 0);
+    } else if (preset === 'top') {
+      setCameraFollow(false);
+      cam.desiredPitch = 1.52; // ~87 deg overhead map view
+      cam.desiredYaw = 0;
+      cam.desiredDistance = 310;
+      cam.desiredTarget.set(0, 0, 0);
+    } else if (preset === 'closeup') {
+      setCameraFollow(true);
+      const sel =
+        bodiesRef.current.find((b) => b.id === selectedIdRef.current) ||
+        bodiesRef.current[3] ||
+        bodiesRef.current[0];
+      if (sel) {
+        const vRad = getVisualRadius(sel, heroScaleRef.current);
+        cam.desiredPitch = 0.42;
+        cam.desiredDistance = Math.max(18, vRad * 6.5);
       }
     }
+  }, [getVisualRadius]);
 
-    if (clickedId) {
-      onSelectBody(clickedId);
-    } else {
-      // Start camera panning
-      isDraggingCamRef.current = true;
-      dragStartRef.current = { x: sx, y: sy };
-      camStartRef.current = { x: camera.x, y: camera.y };
-      onSelectBody(null);
+  // Draw composite frame (WebGL 3D + optional HUD + cinematic caption / watermark) onto a 2D canvas
+  const drawCompositeFrame = useCallback(
+    (
+      targetCanvas: HTMLCanvasElement,
+      options?: CaptureCompositeOptions
+    ): boolean => {
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const camera = cameraRef.current;
+      const hudCanvas = hudCanvasRef.current;
+      if (!renderer || !scene || !camera) return false;
+
+      // Force synchronous render so WebGL buffer is completely fresh
+      renderer.render(scene, camera);
+
+      const glCanvas = renderer.domElement;
+      const width = glCanvas.width || window.innerWidth;
+      const height = glCanvas.height || window.innerHeight;
+      if (targetCanvas.width !== width) targetCanvas.width = width;
+      if (targetCanvas.height !== height) targetCanvas.height = height;
+
+      const ctx = targetCanvas.getContext('2d');
+      if (!ctx) return false;
+
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(glCanvas, 0, 0, width, height);
+
+      if (options?.includeHud !== false && hudCanvas && hudCanvas.width > 0 && hudCanvas.height > 0) {
+        ctx.drawImage(hudCanvas, 0, 0, width, height);
+      }
+
+      // Optional Director Mode Lower-Third Caption Banner
+      if (options?.caption && options.caption.trim()) {
+        const text = options.caption.trim();
+        ctx.save();
+        const barH = Math.max(44, Math.round(height * 0.055));
+        const padX = Math.max(24, Math.round(width * 0.025));
+        const y = height - barH - Math.max(24, Math.round(height * 0.035));
+
+        const grad = ctx.createLinearGradient(0, y, width * 0.65, y);
+        grad.addColorStop(0, 'rgba(2, 6, 23, 0.86)');
+        grad.addColorStop(0.75, 'rgba(15, 23, 42, 0.72)');
+        grad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, y, width * 0.7, barH);
+
+        // Cyan accent bar
+        ctx.fillStyle = '#00f0ff';
+        ctx.fillRect(padX, y + 8, 4, barH - 16);
+
+        ctx.font = `700 ${Math.max(16, Math.round(barH * 0.42))}px "Space Grotesk", sans-serif`;
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(text, padX + 16, y + Math.round(barH * 0.64));
+        ctx.restore();
+      }
+
+      // Optional Snapshot Telemetry Summary Footer
+      if (options?.telemetrySummary) {
+        ctx.save();
+        ctx.font = '600 13px "JetBrains Mono", monospace';
+        const metricsW = ctx.measureText(options.telemetrySummary).width + 28;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(24, 24, metricsW, 30, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#bae6fd';
+        ctx.fillText(options.telemetrySummary, 38, 44);
+        ctx.restore();
+      }
+
+      // Subtle Brand Watermark
+      if (options?.showWatermark !== false) {
+        ctx.save();
+        const badgeText = 'CosmoForge • N-Body Spacetime Lab';
+        ctx.font = '600 13px "JetBrains Mono", monospace';
+        const tw = ctx.measureText(badgeText).width + 24;
+        const bx = width - tw - 22;
+        const by = height - 48;
+        ctx.fillStyle = 'rgba(2, 6, 23, 0.72)';
+        ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, tw, 28, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#00f0ff';
+        ctx.fillText(badgeText, bx + 12, by + 18);
+        ctx.restore();
+      }
+
+      return true;
+    },
+    []
+  );
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      captureCompositeDataUrl: (options?: CaptureCompositeOptions) => {
+        const offscreen = document.createElement('canvas');
+        const ok = drawCompositeFrame(offscreen, options);
+        if (!ok) return null;
+        return offscreen.toDataURL('image/png');
+      },
+      startCompositeRecording: (fps = 30, options?: CaptureCompositeOptions) => {
+        const offscreen = document.createElement('canvas');
+        const ok = drawCompositeFrame(offscreen, options);
+        if (!ok || typeof offscreen.captureStream !== 'function') return null;
+
+        let active = true;
+        let rafId = 0;
+        const pump = () => {
+          if (!active) return;
+          drawCompositeFrame(offscreen, options);
+          rafId = requestAnimationFrame(pump);
+        };
+        rafId = requestAnimationFrame(pump);
+
+        const stream = offscreen.captureStream(fps);
+        return {
+          stream,
+          stop: () => {
+            active = false;
+            cancelAnimationFrame(rafId);
+            stream.getTracks().forEach((t) => t.stop());
+          },
+        };
+      },
+      applyCameraPreset,
+    }),
+    [applyCameraPreset, drawCompositeFrame]
+  );
+
+  // Raycast screen pixel (clientX, clientY) onto the horizontal 3D orbital plane (Y = 0)
+  const raycastToOrbitalPlane = useCallback((clientX: number, clientY: number): Vector2D | null => {
+    const mount = mountRef.current;
+    const camera = cameraRef.current;
+    if (!mount || !camera) return null;
+
+    const rect = mount.getBoundingClientRect();
+    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+    const raycaster = new THREE.Raycaster();
+    raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), camera);
+
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    const intersectPt = new THREE.Vector3();
+    const hit = raycaster.ray.intersectPlane(plane, intersectPt);
+    if (!hit) return null;
+
+    return { x: intersectPt.x, y: intersectPt.z };
+  }, []);
+
+  // Spawn 3D Particle Explosion when `explosions` prop updates
+  useEffect(() => {
+    const scene = sceneRef.current;
+    if (!scene) return;
+
+    for (const exp of explosions) {
+      if (spawnedExplosionIdsRef.current.has(exp.id)) continue;
+      spawnedExplosionIdsRef.current.add(exp.id);
+
+      const group = new THREE.Group();
+      group.position.set(exp.x, 0, exp.y);
+
+      // 1. 140 3D Flying Debris / Plasma Particles
+      const count = 140;
+      const positions = new Float32Array(count * 3);
+      const colors = new Float32Array(count * 3);
+      const velocities = new Float32Array(count * 3);
+
+      const baseCol = new THREE.Color(exp.color || '#f59e0b');
+      const hotCol = new THREE.Color('#ffffff');
+      const secCol = new THREE.Color(exp.type === 'roche' ? '#38bdf8' : '#ef4444');
+
+      for (let i = 0; i < count; i++) {
+        positions[i * 3] = (Math.random() - 0.5) * exp.radius;
+        positions[i * 3 + 1] = (Math.random() - 0.5) * exp.radius * 0.5;
+        positions[i * 3 + 2] = (Math.random() - 0.5) * exp.radius;
+
+        const theta = Math.random() * Math.PI * 2;
+        const phi = (Math.random() - 0.5) * Math.PI * (exp.type === 'roche' ? 0.25 : 0.85);
+        const speed = (8 + Math.random() * 28) * (exp.type === 'supernova' ? 1.8 : 1.0);
+
+        velocities[i * 3] = Math.cos(theta) * Math.cos(phi) * speed;
+        velocities[i * 3 + 1] = Math.sin(phi) * speed;
+        velocities[i * 3 + 2] = Math.sin(theta) * Math.cos(phi) * speed;
+
+        const c = Math.random() > 0.6 ? hotCol : Math.random() > 0.3 ? baseCol : secCol;
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+
+      const pGeo = new THREE.BufferGeometry();
+      pGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      pGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+      const pMat = new THREE.PointsMaterial({
+        size: 3.5,
+        vertexColors: true,
+        transparent: true,
+        opacity: 1.0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const points = new THREE.Points(pGeo, pMat);
+      group.add(points);
+
+      // 2. Expanding 3D Shockwave Ring
+      const ringGeo = new THREE.RingGeometry(0.8, 1.35, 48);
+      ringGeo.rotateX(-Math.PI / 2);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: exp.type === 'roche' ? 0x00f0ff : 0xfbbf24,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const shockwave = new THREE.Mesh(ringGeo, ringMat);
+      group.add(shockwave);
+
+      // 3. Intense Flash PointLight
+      const flashLight = new THREE.PointLight(0xffedd5, 8.0, 250);
+      group.add(flashLight);
+
+      scene.add(group);
+      activeExplosionsRef.current.push({
+        id: exp.id,
+        group,
+        points,
+        velocities,
+        shockwave,
+        flashLight,
+        age: 0,
+        maxAge: 2.2,
+      });
     }
-  };
+  }, [explosions]);
 
-  // Handle Mouse Move
-  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const sx = e.clientX - rect.left;
-    const sy = e.clientY - rect.top;
+  // Master Three.js Lifecycle & Render Loop
+  useEffect(() => {
+    const mount = mountRef.current;
+    const hudCanvas = hudCanvasRef.current;
+    if (!mount || !hudCanvas) return;
 
-    if (isSlingshotActive && slingshotStartRef.current) {
-      slingshotCurrentRef.current = screenToWorld(sx, sy);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    // 1. Initialize Scene, Camera, and WebGLRenderer
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color('#02040a');
+    scene.fog = new THREE.FogExp2('#02040a', 0.00055);
+    sceneRef.current = scene;
+
+    const camera = new THREE.PerspectiveCamera(45, width / height, 0.5, 4000);
+    cameraRef.current = camera;
+
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+      preserveDrawingBuffer: true,
+    });
+    rendererRef.current = renderer;
+    renderer.setSize(width, height);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.25;
+    mount.innerHTML = '';
+    mount.appendChild(renderer.domElement);
+
+    // 2. Cosmic Ambient & Hemisphere Lighting
+    const ambientLight = new THREE.AmbientLight(0x1e293b, 0.9);
+    scene.add(ambientLight);
+
+    const hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x090d16, 0.45);
+    scene.add(hemiLight);
+
+    // 3. Deep 3D Volumetric Starfield + Nebula Dust
+    const starCount = 3200;
+    const starPositions = new Float32Array(starCount * 3);
+    const starColors = new Float32Array(starCount * 3);
+    const palette = [
+      new THREE.Color('#ffffff'),
+      new THREE.Color('#bae6fd'),
+      new THREE.Color('#fde68a'),
+      new THREE.Color('#ddd6fe'),
+      new THREE.Color('#fbcfe8'),
+    ];
+
+    for (let i = 0; i < starCount; i++) {
+      const r = 450 + Math.random() * 1400;
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(2 * Math.random() - 1);
+      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
+      starPositions[i * 3 + 2] = r * Math.cos(phi);
+
+      const col = palette[i % palette.length];
+      const bright = 0.45 + Math.random() * 0.55;
+      starColors[i * 3] = col.r * bright;
+      starColors[i * 3 + 1] = col.g * bright;
+      starColors[i * 3 + 2] = col.b * bright;
+    }
+
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
+    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
+    const starMat = new THREE.PointsMaterial({
+      size: 2.2,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.85,
+      sizeAttenuation: true,
+    });
+    const starField = new THREE.Points(starGeo, starMat);
+    scene.add(starField);
+
+    // 4. True 3D Deformed Spacetime Curvature Funnel Grid
+    const gridExtent = 620;
+    const gridSegs = 84;
+    const gridGeo = new THREE.PlaneGeometry(gridExtent, gridExtent, gridSegs, gridSegs);
+    gridGeo.rotateX(-Math.PI / 2); // Lay flat in XZ plane
+
+    const vertCount = gridGeo.attributes.position.count;
+    const gridColors = new Float32Array(vertCount * 3);
+    gridGeo.setAttribute('color', new THREE.BufferAttribute(gridColors, 3));
+
+    // Translucent energy membrane + glowing wireframe funnel
+    const gridSurfaceMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.14,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const gridWireMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const spacetimeSurfaceMesh = new THREE.Mesh(gridGeo, gridSurfaceMat);
+    const spacetimeWireMesh = new THREE.Mesh(gridGeo, gridWireMat);
+    const spacetimeGroup = new THREE.Group();
+    spacetimeGroup.add(spacetimeSurfaceMesh);
+    spacetimeGroup.add(spacetimeWireMesh);
+    scene.add(spacetimeGroup);
+
+    // 5. Forward Predicted Trajectory 3D Line & Slingshot Preview 3D Line
+    const ghostGeo = new THREE.BufferGeometry();
+    const ghostMat = new THREE.LineBasicMaterial({
+      color: 0x00f0ff,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const ghostLine = new THREE.Line(ghostGeo, ghostMat);
+    scene.add(ghostLine);
+
+    const slingGeo = new THREE.BufferGeometry();
+    const slingMat = new THREE.LineBasicMaterial({
+      color: 0xf43f5e,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const slingLine = new THREE.Line(slingGeo, slingMat);
+    scene.add(slingLine);
+
+    // Dictionary of active 3D Celestial Body Meshes & Overlay Rings
+    const bodyMeshes = new Map<string, BodyMeshRecord>();
+    const hzMeshes = new Map<string, { group: THREE.Group; inner: number; outer: number }>();
+    const rocheRingGeo = new THREE.RingGeometry(0.97, 1.03, 72);
+    rocheRingGeo.rotateX(-Math.PI / 2);
+    const rocheRingMat = new THREE.MeshBasicMaterial({
+      color: 0xf43f5e,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.72,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const rocheRingMesh = new THREE.Mesh(rocheRingGeo, rocheRingMat);
+    rocheRingMesh.visible = false;
+    scene.add(rocheRingMesh);
+    const sphereGeo = new THREE.SphereGeometry(1, 48, 36);
+    const glowTex = getGlowSpriteTexture();
+    const ringTex = getPlanetaryRingTexture();
+
+    // Helper to build a 3D mesh hierarchy for a CelestialBodyData
+    const createBodyMesh = (b: CelestialBodyData): BodyMeshRecord => {
+      const group = new THREE.Group();
+      const texBundle = getPlanetTextures(b.id, b.type, b.color);
+
+      let sphereMat: THREE.Material;
+      let clouds: THREE.Mesh | undefined;
+      let atmosphere: THREE.Mesh | undefined;
+      let accretionDisk: THREE.Mesh | undefined;
+      let pulsarCone1: THREE.Mesh | undefined;
+      let pulsarCone2: THREE.Mesh | undefined;
+      let coronaSprite: THREE.Sprite | undefined;
+      let pointLight: THREE.PointLight | undefined;
+
+      if (b.type === 'star' || b.type === 'hypergiant') {
+        sphereMat = new THREE.MeshBasicMaterial({
+          map: texBundle.map,
+        });
+
+        // Glowing Solar Corona Sprite
+        const spriteMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: new THREE.Color(b.color),
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        coronaSprite = new THREE.Sprite(spriteMat);
+        coronaSprite.scale.set(4.2, 4.2, 1.0);
+        group.add(coronaSprite);
+
+        // Real 3D PointLight illuminating all planets in the system
+        pointLight = new THREE.PointLight(
+          b.type === 'hypergiant' ? 0x93c5fd : 0xfff3d6,
+          4.2,
+          0,
+          0 // Zero decay so outer planets receive crisp directional sunlight
+        );
+        group.add(pointLight);
+      } else if (b.type === 'black_hole') {
+        // Pure Schwarzschild Event Horizon
+        sphereMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
+
+        // Tilted Relativistic Accretion Disk
+        const diskGeo = new THREE.RingGeometry(1.35, 4.2, 64);
+        diskGeo.rotateX(-Math.PI * 0.38);
+        const diskMat = new THREE.MeshBasicMaterial({
+          map: ringTex,
+          color: 0xf59e0b,
+          side: THREE.DoubleSide,
+          transparent: true,
+          opacity: 0.95,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        accretionDisk = new THREE.Mesh(diskGeo, diskMat);
+        group.add(accretionDisk);
+
+        // Gravitational Lensing Photon Ring Halo
+        const lensMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: 0x8b5cf6,
+          transparent: true,
+          opacity: 0.85,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        coronaSprite = new THREE.Sprite(lensMat);
+        coronaSprite.scale.set(4.5, 4.5, 1);
+        group.add(coronaSprite);
+
+        pointLight = new THREE.PointLight(0xc084fc, 2.5, 0, 0);
+        group.add(pointLight);
+      } else if (b.type === 'pulsar') {
+        sphereMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+
+        // Bipolar Relativistic Synchrotron Radiation Cones
+        const coneGeo = new THREE.ConeGeometry(0.9, 10.0, 24, 1, true);
+        const coneMat = new THREE.MeshBasicMaterial({
+          color: 0x00f0ff,
+          transparent: true,
+          opacity: 0.45,
+          side: THREE.DoubleSide,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        pulsarCone1 = new THREE.Mesh(coneGeo, coneMat);
+        pulsarCone1.position.y = 5.0;
+        pulsarCone1.rotation.z = Math.PI;
+
+        pulsarCone2 = new THREE.Mesh(coneGeo, coneMat);
+        pulsarCone2.position.y = -5.0;
+
+        const beamPivot = new THREE.Group();
+        beamPivot.rotation.z = 0.45;
+        beamPivot.add(pulsarCone1);
+        beamPivot.add(pulsarCone2);
+        group.add(beamPivot);
+
+        const pGlowMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: 0x00f0ff,
+          transparent: true,
+          opacity: 0.9,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        coronaSprite = new THREE.Sprite(pGlowMat);
+        coronaSprite.scale.set(4.0, 4.0, 1);
+        group.add(coronaSprite);
+      } else if (b.type === 'spacecraft') {
+        // Realistic 3D Orbital Spacecraft (Gold MLI Bus + Twin Solar Arrays + High-Gain Dish + Ion Plume)
+        sphereMat = new THREE.MeshStandardMaterial({
+          color: 0xfbbf24,
+          metalness: 0.85,
+          roughness: 0.25,
+          emissive: 0x78350f,
+          emissiveIntensity: 0.35,
+        });
+
+        // Twin Photovoltaic Solar Wings
+        const wingGeo = new THREE.BoxGeometry(4.2, 0.08, 1.05);
+        const wingMat = new THREE.MeshStandardMaterial({
+          color: 0x1d4ed8,
+          metalness: 0.65,
+          roughness: 0.22,
+          emissive: 0x0ea5e9,
+          emissiveIntensity: 0.28,
+        });
+        const wings = new THREE.Mesh(wingGeo, wingMat);
+        group.add(wings);
+
+        // High-Gain Parabolic Dish Antenna (pointing forward/+Z)
+        const dishGeo = new THREE.ConeGeometry(0.65, 0.35, 18, 1, true);
+        dishGeo.rotateX(-Math.PI / 2);
+        const dishMat = new THREE.MeshStandardMaterial({
+          color: 0xf1f5f9,
+          metalness: 0.4,
+          roughness: 0.35,
+          side: THREE.DoubleSide,
+        });
+        const dish = new THREE.Mesh(dishGeo, dishMat);
+        dish.position.set(0, 0.25, 0.72);
+        group.add(dish);
+
+        // Cyan Ion / Thruster Plume Cone at Rear (-Z)
+        const plumeGeo = new THREE.ConeGeometry(0.32, 1.4, 14);
+        plumeGeo.rotateX(Math.PI / 2);
+        const plumeMat = new THREE.MeshBasicMaterial({
+          color: 0x00f0ff,
+          transparent: true,
+          opacity: 0.75,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        const plume = new THREE.Mesh(plumeGeo, plumeMat);
+        plume.position.set(0, 0, -1.25);
+        group.add(plume);
+
+        // Subtle Beacon Glow Sprite
+        const craftGlowMat = new THREE.SpriteMaterial({
+          map: glowTex,
+          color: new THREE.Color(b.color || '#00f0ff'),
+          transparent: true,
+          opacity: 0.65,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        });
+        coronaSprite = new THREE.Sprite(craftGlowMat);
+        coronaSprite.scale.set(2.8, 2.8, 1);
+        group.add(coronaSprite);
+      } else {
+        // Realistic PBR Terrestrial Planet, Gas Giant, Moon, or Asteroid
+        const isEarth = b.id.toLowerCase().includes('earth') || b.color === '#38bdf8';
+        const isGas = b.type === 'gas_giant';
+
+        sphereMat = new THREE.MeshStandardMaterial({
+          map: texBundle.map,
+          bumpMap: texBundle.bumpMap,
+          bumpScale: isGas ? 0.04 : 0.18,
+          roughness: isEarth ? 0.55 : isGas ? 0.65 : 0.85,
+          metalness: isEarth ? 0.12 : 0.04,
+          emissive: isEarth ? new THREE.Color(0xffb74d) : new THREE.Color(b.color),
+          emissiveMap: texBundle.emissiveMap,
+          emissiveIntensity: isEarth ? 0.65 : 0.06,
+        });
+
+        // Rotating 3D Cloud Layer for Earth-like worlds
+        if (texBundle.cloudsMap) {
+          const cloudMat = new THREE.MeshStandardMaterial({
+            map: texBundle.cloudsMap,
+            transparent: true,
+            opacity: 0.82,
+            roughness: 0.9,
+            depthWrite: false,
+          });
+          clouds = new THREE.Mesh(sphereGeo, cloudMat);
+          clouds.scale.setScalar(1.028);
+          group.add(clouds);
+        }
+
+        // Atmospheric Rayleigh Rim Glow for Terrestrial & Gas Giants
+        if (b.type === 'terrestrial' || b.type === 'gas_giant') {
+          const atmosMat = new THREE.MeshBasicMaterial({
+            color: new THREE.Color(b.color),
+            transparent: true,
+            opacity: 0.22,
+            side: THREE.BackSide,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          atmosphere = new THREE.Mesh(sphereGeo, atmosMat);
+          atmosphere.scale.setScalar(1.14);
+          group.add(atmosphere);
+        }
+      }
+
+      const sphere = new THREE.Mesh(sphereGeo, sphereMat);
+      // Slight realistic axial tilt (e.g. 23.5 deg)
+      sphere.rotation.z = 0.32;
+      group.add(sphere);
+
+      // Orbit Trail 3D Line
+      const trailGeo = new THREE.BufferGeometry();
+      const trailMat = new THREE.LineBasicMaterial({
+        color: new THREE.Color(b.color),
+        transparent: true,
+        opacity: 0.6,
+      });
+      const trailLine = new THREE.Line(trailGeo, trailMat);
+      scene.add(trailLine);
+
+      // Vertical Plumb Line connecting planet down to its 3D spacetime gravity well
+      const plumbGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0),
+        new THREE.Vector3(0, -5, 0),
+      ]);
+      const plumbMat = new THREE.LineBasicMaterial({
+        color: new THREE.Color(b.color),
+        transparent: true,
+        opacity: 0.35,
+      });
+      const plumbLine = new THREE.Line(plumbGeo, plumbMat);
+      scene.add(plumbLine);
+
+      scene.add(group);
+
+      return {
+        group,
+        sphere,
+        clouds,
+        atmosphere,
+        accretionDisk,
+        pulsarCone1,
+        pulsarCone2,
+        coronaSprite,
+        pointLight,
+        trailLine,
+        plumbLine,
+        lastRingState: false,
+        bodyType: b.type,
+      };
+    };
+
+    // Handle Window Resize
+    const handleResize = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+      renderer.setSize(w, h);
+      hudCanvas.width = w;
+      hudCanvas.height = h;
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+
+    // Main 60 FPS Animation & Render Loop
+    let animId: number;
+    let lastTick = performance.now();
+
+    const animate = (now: number) => {
+      const dt = Math.min(0.05, (now - lastTick) / 1000);
+      lastTick = now;
+
+      const currentBodies = bodiesRef.current;
+      const isHero = heroScaleRef.current;
+      const selectedId = selectedIdRef.current;
+
+      // A. Sync Celestial Body 3D Meshes
+      const activeIds = new Set<string>();
+      for (const b of currentBodies) {
+        if (b.isDestroyed) continue;
+        activeIds.add(b.id);
+
+        let rec = bodyMeshes.get(b.id);
+        if (!rec) {
+          rec = createBodyMesh(b);
+          bodyMeshes.set(b.id, rec);
+        }
+
+        const vRadius = getVisualRadius(b, isHero);
+        rec.group.position.set(b.position.x, 0, b.position.y);
+        rec.group.scale.setScalar(vRadius);
+
+        // Orient spacecraft nose along velocity vector or rotate planets
+        if (b.type === 'spacecraft') {
+          const speed = Math.hypot(b.velocity.x, b.velocity.y);
+          if (speed > 0.01) {
+            rec.group.rotation.y = Math.atan2(b.velocity.x, b.velocity.y);
+          }
+          rec.sphere.rotation.z = 0;
+        } else {
+          rec.sphere.rotation.y = b.spinAngle;
+        }
+        if (rec.clouds) {
+          rec.clouds.rotation.y = b.spinAngle * 1.35;
+        }
+        if (rec.accretionDisk) {
+          rec.accretionDisk.rotation.z = b.spinAngle * 2.5;
+        }
+        if (rec.pulsarCone1 && rec.pulsarCone1.parent) {
+          rec.pulsarCone1.parent.rotation.y = b.spinAngle * 4.0;
+        }
+
+        // Attach or update 3D Planetary Rings (e.g., Saturn or newly Roche-shattered ring!)
+        if (b.rings && !rec.lastRingState) {
+          rec.lastRingState = true;
+          const innerNorm = Math.max(1.25, b.rings.innerRadius / Math.max(0.1, b.radius));
+          const outerNorm = Math.max(2.2, b.rings.outerRadius / Math.max(0.1, b.radius));
+          const rGeo = new THREE.RingGeometry(innerNorm, outerNorm, 64);
+          // UV mapping for radial ring texture
+          const pos = rGeo.attributes.position;
+          const uvs = rGeo.attributes.uv;
+          for (let i = 0; i < pos.count; i++) {
+            const x = pos.getX(i);
+            const y = pos.getY(i);
+            const rNorm = Math.sqrt(x * x + y * y) / outerNorm;
+            uvs.setXY(i, 0.5 + (x / outerNorm) * 0.48, 0.5 + (y / outerNorm) * 0.48);
+            void rNorm;
+          }
+          rGeo.rotateX(-Math.PI * 0.42);
+          rGeo.rotateZ(0.22);
+
+          const rMat = new THREE.MeshStandardMaterial({
+            map: ringTex,
+            color: new THREE.Color(b.rings.color || '#fef08a'),
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.92,
+            roughness: 0.6,
+            depthWrite: false,
+          });
+          rec.ringMesh = new THREE.Mesh(rGeo, rMat);
+          rec.group.add(rec.ringMesh);
+        }
+
+        // Update 3D Trail Line
+        if (b.trail && b.trail.length > 1) {
+          const pts: THREE.Vector3[] = [];
+          for (let i = 0; i < b.trail.length; i++) {
+            pts.push(new THREE.Vector3(b.trail[i].x, 0, b.trail[i].y));
+          }
+          rec.trailLine.geometry.dispose();
+          rec.trailLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+          rec.trailLine.visible = true;
+        } else {
+          rec.trailLine.visible = false;
+        }
+
+        // Update Vertical Gravity Funnel Plumb Line
+        if (showGridRef.current) {
+          let localWell = 0;
+          for (const other of currentBodies) {
+            if (other.isDestroyed) continue;
+            const dx = b.position.x - other.position.x;
+            const dz = b.position.y - other.position.y;
+            const d2 = dx * dx + dz * dz;
+            const wellWidth = Math.max(12.0, other.radius * 3.8);
+            const strength = Math.min(58.0, Math.cbrt(other.mass) * 2.4);
+            localWell += strength / (1.0 + d2 / (wellWidth * wellWidth));
+          }
+          const wellY = -14.0 - localWell;
+          rec.plumbLine.geometry.dispose();
+          rec.plumbLine.geometry = new THREE.BufferGeometry().setFromPoints([
+            new THREE.Vector3(b.position.x, 0, b.position.y),
+            new THREE.Vector3(b.position.x, wellY, b.position.y),
+          ]);
+          rec.plumbLine.visible = true;
+        } else {
+          rec.plumbLine.visible = false;
+        }
+      }
+
+      // Remove destroyed or cleared body meshes
+      for (const [id, rec] of bodyMeshes.entries()) {
+        if (!activeIds.has(id)) {
+          scene.remove(rec.group);
+          scene.remove(rec.trailLine);
+          scene.remove(rec.plumbLine);
+          bodyMeshes.delete(id);
+        }
+      }
+
+      // B. Deform 3D Spacetime Curvature Funnel Grid with Localized Heatmap Funnels
+      spacetimeGroup.visible = showGridRef.current;
+      if (showGridRef.current) {
+        const posAttr = gridGeo.attributes.position as THREE.BufferAttribute;
+        const colAttr = gridGeo.attributes.color as THREE.BufferAttribute;
+
+        for (let i = 0; i < posAttr.count; i++) {
+          const gx = posAttr.getX(i);
+          const gz = posAttr.getZ(i);
+
+          let wellDepression = 0;
+          for (let bIdx = 0; bIdx < currentBodies.length; bIdx++) {
+            const body = currentBodies[bIdx];
+            if (body.isDestroyed) continue;
+            const dx = gx - body.position.x;
+            const dz = gz - body.position.y;
+            const d2 = dx * dx + dz * dz;
+            const wellWidth = Math.max(12.0, body.radius * 3.8);
+            const strength = Math.min(58.0, Math.cbrt(body.mass) * 2.4);
+            wellDepression += strength / (1.0 + d2 / (wellWidth * wellWidth));
+          }
+
+          // Base grid sits at Y = -14 so it never slices through planets/rings
+          const depthY = -14.0 - wellDepression;
+          posAttr.setY(i, depthY);
+
+          // Heatmap intensity (0 = flat space, 1 = deep funnel throat)
+          const intensity = Math.min(1.0, wellDepression / 36.0);
+          let r = 0.04;
+          let g = 0.32;
+          let bCol = 0.62;
+
+          if (intensity < 0.35) {
+            const t = intensity / 0.35;
+            r = 0.04;
+            g = 0.32 + t * 0.62;
+            bCol = 0.62 + t * 0.38;
+          } else if (intensity < 0.7) {
+            const t = (intensity - 0.35) / 0.35;
+            r = t * 0.58;
+            g = 0.94 - t * 0.56;
+            bCol = 1.0 - t * 0.04;
+          } else {
+            const t = (intensity - 0.7) / 0.3;
+            r = 0.58 + t * 0.42;
+            g = 0.38 + t * 0.32;
+            bCol = 0.96 - t * 0.82;
+          }
+
+          colAttr.setXYZ(i, r, g, bCol);
+        }
+        posAttr.needsUpdate = true;
+        colAttr.needsUpdate = true;
+      }
+
+      // B2. Update 3D Goldilocks Habitable Zone Rings around Active Stars
+      const activeStarIds = new Set<string>();
+      if (showHzRef.current) {
+        for (const b of currentBodies) {
+          if (b.isDestroyed || (b.type !== 'star' && b.type !== 'hypergiant')) continue;
+          activeStarIds.add(b.id);
+          const { inner, outer } = engine.computeHabitableZone(b);
+          const existing = hzMeshes.get(b.id);
+          if (
+            !existing ||
+            Math.abs(existing.inner - inner) > 0.5 ||
+            Math.abs(existing.outer - outer) > 0.5
+          ) {
+            if (existing) {
+              scene.remove(existing.group);
+            }
+            const hzGroup = new THREE.Group();
+            const annulusGeo = new THREE.RingGeometry(inner, outer, 84);
+            annulusGeo.rotateX(-Math.PI / 2);
+            const annulusMat = new THREE.MeshBasicMaterial({
+              color: 0x10b981,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.14,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            });
+            hzGroup.add(new THREE.Mesh(annulusGeo, annulusMat));
+
+            const innerBorderGeo = new THREE.RingGeometry(inner - 0.35, inner + 0.35, 84);
+            innerBorderGeo.rotateX(-Math.PI / 2);
+            const innerBorderMat = new THREE.MeshBasicMaterial({
+              color: 0xf59e0b,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.45,
+              depthWrite: false,
+            });
+            hzGroup.add(new THREE.Mesh(innerBorderGeo, innerBorderMat));
+
+            const outerBorderGeo = new THREE.RingGeometry(outer - 0.35, outer + 0.35, 84);
+            outerBorderGeo.rotateX(-Math.PI / 2);
+            const outerBorderMat = new THREE.MeshBasicMaterial({
+              color: 0x34d399,
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.55,
+              depthWrite: false,
+            });
+            hzGroup.add(new THREE.Mesh(outerBorderGeo, outerBorderMat));
+
+            scene.add(hzGroup);
+            hzMeshes.set(b.id, { group: hzGroup, inner, outer });
+          }
+          const recHz = hzMeshes.get(b.id)!;
+          recHz.group.position.set(b.position.x, 0.08, b.position.y);
+          recHz.group.visible = true;
+        }
+      }
+      for (const [starId, hzRec] of hzMeshes.entries()) {
+        if (!activeStarIds.has(starId)) {
+          scene.remove(hzRec.group);
+          hzMeshes.delete(starId);
+        }
+      }
+
+      // B3. Update 3D Roche Limit Danger Ring (when Roche Lab active or Moon/Asteroid selected)
+      let shownRoche = false;
+      const targetMoon =
+        (selectedId &&
+          currentBodies.find(
+            (b) => !b.isDestroyed && b.id === selectedId && (b.type === 'moon' || b.type === 'asteroid')
+          )) ||
+        (showRocheRef.current
+          ? currentBodies.find((b) => !b.isDestroyed && (b.type === 'moon' || b.type === 'asteroid'))
+          : undefined);
+      if (targetMoon) {
+        const primary = currentBodies.find(
+          (p) =>
+            !p.isDestroyed &&
+            p.id !== targetMoon.id &&
+            p.mass > targetMoon.mass &&
+            (p.type === 'gas_giant' || p.type === 'terrestrial')
+        );
+        if (primary) {
+          const dRoche = engine.calculateRocheLimit(primary, targetMoon);
+          if (dRoche > primary.radius) {
+            rocheRingMesh.position.set(primary.position.x, 0.14, primary.position.y);
+            rocheRingMesh.scale.setScalar(dRoche);
+            rocheRingMesh.visible = true;
+            shownRoche = true;
+          }
+        }
+      }
+      if (!shownRoche) {
+        rocheRingMesh.visible = false;
+      }
+
+      // C. Update 3D Particle Explosions & Shockwaves
+      for (let i = activeExplosionsRef.current.length - 1; i >= 0; i--) {
+        const exp = activeExplosionsRef.current[i];
+        exp.age += dt;
+        const progress = exp.age / exp.maxAge;
+
+        if (progress >= 1.0) {
+          scene.remove(exp.group);
+          activeExplosionsRef.current.splice(i, 1);
+          continue;
+        }
+
+        const pPos = exp.points.geometry.attributes.position as THREE.BufferAttribute;
+        for (let p = 0; p < pPos.count; p++) {
+          pPos.setXYZ(
+            p,
+            pPos.getX(p) + exp.velocities[p * 3] * dt,
+            pPos.getY(p) + exp.velocities[p * 3 + 1] * dt,
+            pPos.getZ(p) + exp.velocities[p * 3 + 2] * dt
+          );
+        }
+        pPos.needsUpdate = true;
+        (exp.points.material as THREE.PointsMaterial).opacity = 1.0 - progress;
+
+        const ringScale = 1.0 + progress * 38.0;
+        exp.shockwave.scale.setScalar(ringScale);
+        (exp.shockwave.material as THREE.MeshBasicMaterial).opacity = (1.0 - progress) * 0.9;
+        exp.flashLight.intensity = Math.max(0, (1.0 - progress * 2.0) * 8.0);
+      }
+
+      // D. Update Forward Predicted Trajectory 3D Curve
+      let ghostPoints2D: Vector2D[] = [];
+      const selectedBody =
+        currentBodies.find((b) => b.id === selectedId) || currentBodies[3] || currentBodies[1] || currentBodies[0];
+
+      if (showTrajRef.current && selectedBody && !selectedBody.isDestroyed && currentBodies.length > 0) {
+        ghostPoints2D = engine.predictForwardTrajectory(selectedBody, currentBodies, 380, 0.045);
+        if (ghostPoints2D.length > 1) {
+          const pts3D = ghostPoints2D.map((pt) => new THREE.Vector3(pt.x, 0.2, pt.y));
+          ghostLine.geometry.dispose();
+          ghostLine.geometry = new THREE.BufferGeometry().setFromPoints(pts3D);
+          ghostLine.visible = true;
+        } else {
+          ghostLine.visible = false;
+        }
+      } else {
+        ghostLine.visible = false;
+      }
+
+      // E. Update Slingshot Live Predicted Trajectory in 3D
+      const pState = pointerStateRef.current;
+      if (isSlingshotRef.current && pState.slingshotStartWorld && pState.slingshotCurrWorld) {
+        const start = pState.slingshotStartWorld;
+        const curr = pState.slingshotCurrWorld;
+        const vel: Vector2D = {
+          x: (start.x - curr.x) * 0.35,
+          y: (start.y - curr.y) * 0.35,
+        };
+        const tempBody: CelestialBodyData = {
+          id: '__preview__',
+          name: 'Preview',
+          type: 'terrestrial',
+          mass: 1.0,
+          radius: 1.2,
+          position: { ...start },
+          velocity: vel,
+          color: '#00f0ff',
+          trail: [],
+          temperature: 288,
+          coreFuel: 0,
+          spinAngle: 0,
+          spinSpeed: 0,
+          isDestroyed: false,
+        };
+        const previewPts = engine.predictForwardTrajectory(tempBody, currentBodies, 300, 0.045);
+        const pts3D = [
+          new THREE.Vector3(start.x, 0.4, start.y),
+          ...previewPts.map((p) => new THREE.Vector3(p.x, 0.4, p.y)),
+        ];
+        slingLine.geometry.dispose();
+        slingLine.geometry = new THREE.BufferGeometry().setFromPoints(pts3D);
+        slingLine.visible = true;
+      } else {
+        slingLine.visible = false;
+      }
+
+      // F. Update 3D Camera Position & Smooth Follow Target
+      const camState = camSphericalRef.current;
+      if (autoOrbitRef.current && !pointerStateRef.current.isOrbiting) {
+        camState.desiredYaw += dt * 0.16;
+      }
+      if (cameraFollowRef.current && selectedBody && !selectedBody.isDestroyed) {
+        camState.desiredTarget.set(selectedBody.position.x, 0, selectedBody.position.y);
+      }
+
+      // Smooth damping interpolation
+      const lerpFactor = 0.12;
+      camState.yaw += (camState.desiredYaw - camState.yaw) * lerpFactor;
+      camState.pitch += (camState.desiredPitch - camState.pitch) * lerpFactor;
+      camState.distance += (camState.desiredDistance - camState.distance) * lerpFactor;
+      camState.target.lerp(camState.desiredTarget, lerpFactor);
+
+      const cosPitch = Math.cos(camState.pitch);
+      const sinPitch = Math.sin(camState.pitch);
+      const camX = camState.target.x + camState.distance * cosPitch * Math.sin(camState.yaw);
+      const camY = camState.target.y + camState.distance * sinPitch;
+      const camZ = camState.target.z + camState.distance * cosPitch * Math.cos(camState.yaw);
+
+      camera.position.set(camX, camY, camZ);
+      camera.lookAt(camState.target);
+
+      // Render 3D WebGL Scene
+      renderer.render(scene, camera);
+
+      // G. Render Projected 2D Tactical HUD Overlay
+      const ctx = hudCanvas.getContext('2d');
+      if (ctx) {
+        const w = hudCanvas.width;
+        const h = hudCanvas.height;
+        ctx.clearRect(0, 0, w, h);
+
+        if (hideHudLabelsRef.current) {
+          animId = requestAnimationFrame(animate);
+          return;
+        }
+
+        // Project 3D world point to 2D screen pixel
+        const project3D = (wx: number, wy: number, wz: number) => {
+          const v = new THREE.Vector3(wx, wy, wz);
+          v.project(camera);
+          return {
+            x: (v.x * 0.5 + 0.5) * w,
+            y: (-(v.y * 0.5) + 0.5) * h,
+            visible: v.z < 1.0,
+          };
+        };
+
+        // 1. Periapsis (Pe) & Apoapsis (Ap) Markers along Forward Trajectory
+        if (
+          showTrajRef.current &&
+          ghostPoints2D.length > 2 &&
+          selectedBody &&
+          currentBodies.length > 1 &&
+          currentBodies[0].id !== selectedBody.id
+        ) {
+          const primary = currentBodies[0];
+          let minDist = Infinity;
+          let maxDist = -Infinity;
+          let periPt = ghostPoints2D[0];
+          let apoPt = ghostPoints2D[0];
+
+          for (const pt of ghostPoints2D) {
+            const d = Math.hypot(pt.x - primary.position.x, pt.y - primary.position.y);
+            if (d < minDist) {
+              minDist = d;
+              periPt = pt;
+            }
+            if (d > maxDist) {
+              maxDist = d;
+              apoPt = pt;
+            }
+          }
+
+          const pScr = project3D(periPt.x, 0, periPt.y);
+          if (pScr.visible) {
+            ctx.fillStyle = '#22c55e';
+            ctx.beginPath();
+            ctx.arc(pScr.x, pScr.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.font = 'bold 10px JetBrains Mono';
+            ctx.fillText(`Pe (${minDist.toFixed(0)} AU)`, pScr.x + 7, pScr.y + 3);
+          }
+
+          const aScr = project3D(apoPt.x, 0, apoPt.y);
+          if (aScr.visible) {
+            ctx.fillStyle = '#f43f5e';
+            ctx.beginPath();
+            ctx.arc(aScr.x, aScr.y, 4.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.font = 'bold 10px JetBrains Mono';
+            ctx.fillText(`Ap (${maxDist.toFixed(0)} AU)`, aScr.x + 7, aScr.y + 3);
+          }
+        }
+
+        // 2. Planet Labels, Selection Reticles & Velocity Vectors
+        for (const b of currentBodies) {
+          if (b.isDestroyed) continue;
+          const vRad = getVisualRadius(b, isHero);
+          const scr = project3D(b.position.x, vRad * 1.15, b.position.y);
+          const centerScr = project3D(b.position.x, 0, b.position.y);
+          if (!scr.visible || !centerScr.visible) continue;
+
+          // Velocity Vector Arrow
+          if (showVelRef.current) {
+            const vEnd = project3D(
+              b.position.x + b.velocity.x * 2.2,
+              0,
+              b.position.y + b.velocity.y * 2.2
+            );
+            if (vEnd.visible) {
+              ctx.strokeStyle = '#22c55e';
+              ctx.lineWidth = 2;
+              ctx.beginPath();
+              ctx.moveTo(centerScr.x, centerScr.y);
+              ctx.lineTo(vEnd.x, vEnd.y);
+              ctx.stroke();
+            }
+          }
+
+          // Selected Body Animated Target Reticle
+          const isSel = b.id === selectedId;
+          if (isSel) {
+            ctx.save();
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 1.8;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.arc(centerScr.x, centerScr.y, 24, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Crisp Floating Pill Label
+          const labelText = b.name;
+          ctx.font = isSel ? 'bold 12px Space Grotesk' : '500 11px Space Grotesk';
+          const textW = ctx.measureText(labelText).width;
+          const pillX = scr.x - textW / 2 - 8;
+          const pillY = scr.y - 22;
+
+          ctx.fillStyle = isSel ? 'rgba(8, 51, 68, 0.88)' : 'rgba(2, 6, 23, 0.72)';
+          ctx.strokeStyle = isSel ? '#00f0ff' : 'rgba(148, 163, 184, 0.3)';
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(pillX, pillY, textW + 22, 18, 6);
+          ctx.fill();
+          ctx.stroke();
+
+          // Colored planet indicator dot
+          ctx.fillStyle = b.color;
+          ctx.beginPath();
+          ctx.arc(pillX + 8, pillY + 9, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = isSel ? '#ffffff' : '#e2e8f0';
+          ctx.fillText(labelText, pillX + 15, pillY + 13);
+        }
+
+        // 3. Slingshot Aim Vector HUD
+        if (isSlingshotRef.current && pState.slingshotStartWorld && pState.slingshotCurrWorld) {
+          const sStart = project3D(pState.slingshotStartWorld.x, 0, pState.slingshotStartWorld.y);
+          const sCurr = project3D(pState.slingshotCurrWorld.x, 0, pState.slingshotCurrWorld.y);
+
+          if (sStart.visible && sCurr.visible) {
+            // Pull-back line
+            ctx.strokeStyle = '#f43f5e';
+            ctx.lineWidth = 2.2;
+            ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.moveTo(sStart.x, sStart.y);
+            ctx.lineTo(sCurr.x, sCurr.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Launch direction arrow
+            const launchX = sStart.x + (sStart.x - sCurr.x);
+            const launchY = sStart.y + (sStart.y - sCurr.y);
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 2.8;
+            ctx.beginPath();
+            ctx.moveTo(sStart.x, sStart.y);
+            ctx.lineTo(launchX, launchY);
+            ctx.stroke();
+
+            // Launch speed readout badge
+            const speedVal =
+              Math.hypot(
+                pState.slingshotStartWorld.x - pState.slingshotCurrWorld.x,
+                pState.slingshotStartWorld.y - pState.slingshotCurrWorld.y
+              ) * 0.35;
+            ctx.fillStyle = 'rgba(2, 6, 23, 0.9)';
+            ctx.strokeStyle = '#00f0ff';
+            ctx.lineWidth = 1.2;
+            ctx.beginPath();
+            ctx.roundRect(sStart.x + 12, sStart.y - 28, 118, 22, 6);
+            ctx.fill();
+            ctx.stroke();
+
+            ctx.fillStyle = '#00f0ff';
+            ctx.font = 'bold 11px JetBrains Mono';
+            ctx.fillText(`v = ${speedVal.toFixed(1)} km/s`, sStart.x + 20, sStart.y - 13);
+          }
+        }
+      }
+
+      animId = requestAnimationFrame(animate);
+    };
+
+    animId = requestAnimationFrame(animate);
+
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      cancelAnimationFrame(animId);
+      renderer.dispose();
+    };
+  }, [engine, getVisualRadius]);
+
+  // Pointer Down: Slingshot, 3D Orbit / Pan, or Multi-Touch Pinch
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pointers = activePointersRef.current;
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if capture is unavailable
+    }
+
+    const pState = pointerStateRef.current;
+
+    // Two-finger pinch/pan mode on touch screens
+    if (pointers.size === 2) {
+      const pts = Array.from(pointers.values());
+      pinchDistRef.current = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      pState.lastX = (pts[0].x + pts[1].x) / 2;
+      pState.lastY = (pts[0].y + pts[1].y) / 2;
+      pState.isOrbiting = false;
+      pState.isPanning = true;
+      pState.slingshotStartWorld = null;
+      pState.slingshotCurrWorld = null;
       return;
     }
 
-    if (isDraggingCamRef.current) {
-      const dx = (sx - dragStartRef.current.x) / camera.zoom;
-      const dy = (sy - dragStartRef.current.y) / camera.zoom;
-      setCamera((prev) => ({
-        ...prev,
-        x: camStartRef.current.x - dx,
-        y: camStartRef.current.y - dy,
-      }));
+    pinchDistRef.current = null;
+    pState.startX = e.clientX;
+    pState.startY = e.clientY;
+    pState.lastX = e.clientX;
+    pState.lastY = e.clientY;
+    pState.movedDist = 0;
+
+    if (isSlingshotActive && (e.pointerType === 'touch' || e.button === 0)) {
+      const worldPt = raycastToOrbitalPlane(e.clientX, e.clientY);
+      if (worldPt) {
+        pState.slingshotStartWorld = worldPt;
+        pState.slingshotCurrWorld = worldPt;
+      }
+      return;
+    }
+
+    if (e.button === 2 || e.button === 1 || e.shiftKey) {
+      pState.isPanning = true;
+    } else if (e.pointerType === 'touch' || e.button === 0) {
+      pState.isOrbiting = true;
     }
   };
 
-  // Handle Mouse Up
-  const handleMouseUp = () => {
-    if (isSlingshotActive && slingshotStartRef.current && slingshotCurrentRef.current) {
-      const start = slingshotStartRef.current;
-      const curr = slingshotCurrentRef.current;
-      // Slingshot velocity vector: pull backwards to shoot forward
+  // Pointer Move: Rotate 3D Camera, Pan, Pinch-Zoom, or Update Slingshot Vector
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pointers = activePointersRef.current;
+    if (pointers.has(e.pointerId)) {
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    const pState = pointerStateRef.current;
+    const cam = camSphericalRef.current;
+
+    // Two-finger pinch-to-zoom & pan
+    if (pointers.size === 2) {
+      const pts = Array.from(pointers.values());
+      const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+
+      if (pinchDistRef.current && dist > 0) {
+        const scale = pinchDistRef.current / dist;
+        cam.desiredDistance = Math.max(10.0, Math.min(1200.0, cam.desiredDistance * scale));
+      }
+      pinchDistRef.current = dist;
+
+      const dx = midX - pState.lastX;
+      const dy = midY - pState.lastY;
+      pState.lastX = midX;
+      pState.lastY = midY;
+      setCameraFollow(false);
+      const panScale = cam.distance * 0.0015;
+      const forwardX = -Math.sin(cam.yaw);
+      const forwardZ = -Math.cos(cam.yaw);
+      const rightX = Math.cos(cam.yaw);
+      const rightZ = -Math.sin(cam.yaw);
+      cam.desiredTarget.x -= (rightX * dx - forwardX * dy) * panScale;
+      cam.desiredTarget.z -= (rightZ * dx - forwardZ * dy) * panScale;
+      return;
+    }
+
+    const dx = e.clientX - pState.lastX;
+    const dy = e.clientY - pState.lastY;
+    pState.lastX = e.clientX;
+    pState.lastY = e.clientY;
+    pState.movedDist += Math.hypot(dx, dy);
+
+    if (isSlingshotActive && pState.slingshotStartWorld) {
+      const worldPt = raycastToOrbitalPlane(e.clientX, e.clientY);
+      if (worldPt) {
+        pState.slingshotCurrWorld = worldPt;
+      }
+      return;
+    }
+
+    if (pState.isOrbiting) {
+      cam.desiredYaw -= dx * 0.0065;
+      cam.desiredPitch = Math.max(0.08, Math.min(1.53, cam.desiredPitch + dy * 0.0065));
+    } else if (pState.isPanning) {
+      setCameraFollow(false);
+      const panScale = cam.distance * 0.0015;
+      const forwardX = -Math.sin(cam.yaw);
+      const forwardZ = -Math.cos(cam.yaw);
+      const rightX = Math.cos(cam.yaw);
+      const rightZ = -Math.sin(cam.yaw);
+
+      cam.desiredTarget.x -= (rightX * dx - forwardX * dy) * panScale;
+      cam.desiredTarget.z -= (rightZ * dx - forwardZ * dy) * panScale;
+    }
+  };
+
+  // Pointer Up / Cancel: Launch Slingshot or Select Tapped/Clicked 3D Planet
+  const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const pointers = activePointersRef.current;
+    pointers.delete(e.pointerId);
+    if (pointers.size < 2) {
+      pinchDistRef.current = null;
+    }
+
+    const pState = pointerStateRef.current;
+
+    if (isSlingshotActive && pState.slingshotStartWorld && pState.slingshotCurrWorld) {
+      const start = pState.slingshotStartWorld;
+      const curr = pState.slingshotCurrWorld;
       const vel: Vector2D = {
         x: (start.x - curr.x) * 0.35,
         y: (start.y - curr.y) * 0.35,
       };
       onSlingshotLaunch(start, vel);
-      slingshotStartRef.current = null;
-      slingshotCurrentRef.current = null;
+      pState.slingshotStartWorld = null;
+      pState.slingshotCurrWorld = null;
+      pState.isOrbiting = false;
+      pState.isPanning = false;
+      return;
     }
 
-    isDraggingCamRef.current = false;
-  };
+    // If user tapped/clicked without dragging, check if they hit a planet in 3D screen space
+    if (
+      pState.movedDist < 10 &&
+      (e.pointerType === 'touch' || e.button === 0) &&
+      cameraRef.current &&
+      hudCanvasRef.current
+    ) {
+      const rect = hudCanvasRef.current.getBoundingClientRect();
+      const sx = e.clientX - rect.left;
+      const sy = e.clientY - rect.top;
+      const w = hudCanvasRef.current.width;
+      const h = hudCanvasRef.current.height;
 
-  // Main 60 FPS Render Loop
-  useEffect(() => {
-    let animId: number;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
+      let closestId: string | null = null;
+      let minScreenDist = e.pointerType === 'touch' ? 42 : 34; // Slightly wider tap tolerance on touch
 
-    // Resize canvas to match display size
-    const resize = () => {
-      if (canvas.width !== window.innerWidth || canvas.height !== window.innerHeight) {
-        canvas.width = window.innerWidth;
-        canvas.height = window.innerHeight;
-      }
-    };
-    resize();
-    window.addEventListener('resize', resize);
-
-    const render = () => {
-      resize();
-      const w = canvas.width;
-      const h = canvas.height;
-
-      // 1. Clear with Deep Void Background
-      ctx.fillStyle = '#02040a';
-      ctx.fillRect(0, 0, w, h);
-
-      // 2. Draw Distant Cosmic Starfield Parallax
-      ctx.fillStyle = '#ffffff22';
-      for (let i = 0; i < 70; i++) {
-        const starX = ((i * 137.5 + camera.x * 0.05) % w + w) % w;
-        const starY = ((i * 224.3 + camera.y * 0.05) % h + h) % h;
-        const starR = (i % 3 === 0 ? 1.5 : 0.8);
-        ctx.beginPath();
-        ctx.arc(starX, starY, starR, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 3. Draw 2.5D Spacetime Curvature Grid
-      if (showSpacetimeGrid) {
-        const gridSpacing = 25.0; // In world units
-        const gridExtent = 250.0;
-        ctx.strokeStyle = '#00f0ff18';
-        ctx.lineWidth = 1.0;
-
-        for (let gx = -gridExtent; gx <= gridExtent; gx += gridSpacing) {
-          ctx.beginPath();
-          for (let gy = -gridExtent; gy <= gridExtent; gy += 10.0) {
-            const warp = engine.calculateSpacetimeCurvature(gx, gy, bodies);
-            // Visual 2.5D depression: warp depresses Y coordinate
-            const s = worldToScreen(gx, gy - warp * 1.8);
-            if (gy === -gridExtent) ctx.moveTo(s.x, s.y);
-            else ctx.lineTo(s.x, s.y);
-          }
-          ctx.stroke();
-        }
-
-        for (let gy = -gridExtent; gy <= gridExtent; gy += gridSpacing) {
-          ctx.beginPath();
-          for (let gx = -gridExtent; gx <= gridExtent; gx += 10.0) {
-            const warp = engine.calculateSpacetimeCurvature(gx, gy, bodies);
-            const s = worldToScreen(gx, gy - warp * 1.8);
-            if (gx === -gridExtent) ctx.moveTo(s.x, s.y);
-            else ctx.lineTo(s.x, s.y);
-          }
-          ctx.stroke();
-        }
-      }
-
-      // 4. Draw Orbit Trails
-      for (const b of bodies) {
-        if (b.isDestroyed || !b.trail || b.trail.length < 2) continue;
-        ctx.beginPath();
-        for (let i = 0; i < b.trail.length; i++) {
-          const pt = worldToScreen(b.trail[i].x, b.trail[i].y);
-          if (i === 0) ctx.moveTo(pt.x, pt.y);
-          else ctx.lineTo(pt.x, pt.y);
-        }
-        ctx.strokeStyle = b.color + '44';
-        ctx.lineWidth = Math.max(1.0, 1.5 * (camera.zoom / 10));
-        ctx.stroke();
-      }
-
-      // 5. Draw Forward Keplerian Ghost Trajectory (500 steps)
-      if (showTrajectories && bodies.length > 0) {
-        const selected = bodies.find((b) => b.id === selectedBodyId) || bodies[1] || bodies[0];
-        if (selected && !selected.isDestroyed) {
-          const ghostPoints = engine.predictForwardTrajectory(selected, bodies, 400, 0.04);
-          if (ghostPoints.length > 1) {
-            ctx.beginPath();
-            for (let i = 0; i < ghostPoints.length; i++) {
-              const s = worldToScreen(ghostPoints[i].x, ghostPoints[i].y);
-              if (i === 0) ctx.moveTo(s.x, s.y);
-              else ctx.lineTo(s.x, s.y);
-            }
-            ctx.strokeStyle = '#00f0ffaa';
-            ctx.lineWidth = 1.8;
-            ctx.setLineDash([4, 4]);
-            ctx.stroke();
-            ctx.setLineDash([]);
-
-            // Draw Periapsis (closest) and Apoapsis (farthest) markers
-            if (bodies.length > 1 && bodies[0].id !== selected.id) {
-              const primary = bodies[0];
-              let minDist = Infinity;
-              let maxDist = -Infinity;
-              let periPt: Vector2D = ghostPoints[0];
-              let apoPt: Vector2D = ghostPoints[0];
-
-              for (const pt of ghostPoints) {
-                const dx = pt.x - primary.position.x;
-                const dy = pt.y - primary.position.y;
-                const d = Math.sqrt(dx * dx + dy * dy);
-                if (d < minDist) {
-                  minDist = d;
-                  periPt = pt;
-                }
-                if (d > maxDist) {
-                  maxDist = d;
-                  apoPt = pt;
-                }
-              }
-
-              const pScreen = worldToScreen(periPt.x, periPt.y);
-              const aScreen = worldToScreen(apoPt.x, apoPt.y);
-
-              // Periapsis marker (Green circle + "Pe")
-              ctx.fillStyle = '#22c55e';
-              ctx.beginPath();
-              ctx.arc(pScreen.x, pScreen.y, 4, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.font = '10px JetBrains Mono';
-              ctx.fillText('Pe', pScreen.x + 6, pScreen.y - 4);
-
-              // Apoapsis marker (Red circle + "Ap")
-              ctx.fillStyle = '#ef4444';
-              ctx.beginPath();
-              ctx.arc(aScreen.x, aScreen.y, 4, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.fillText('Ap', aScreen.x + 6, aScreen.y - 4);
-            }
-          }
-        }
-      }
-
-      // 6. Draw Celestial Bodies & Relativistic Effects
       for (const b of bodies) {
         if (b.isDestroyed) continue;
-        const screen = worldToScreen(b.position.x, b.position.y);
-        const radiusPx = Math.max(3.0, b.radius * camera.zoom);
-
-        // A. Planetary Rings (e.g. Saturn / Roche disrupted ring systems)
-        if (b.rings) {
-          ctx.save();
-          ctx.translate(screen.x, screen.y);
-          ctx.scale(1.0, 0.35); // Oblique tilt
-          ctx.beginPath();
-          ctx.arc(0, 0, b.rings.outerRadius * camera.zoom, 0, Math.PI * 2);
-          ctx.arc(0, 0, b.rings.innerRadius * camera.zoom, 0, Math.PI * 2, true);
-          ctx.fillStyle = b.rings.color + '66';
-          ctx.fill();
-          ctx.restore();
+        const v = new THREE.Vector3(b.position.x, 0, b.position.y);
+        v.project(cameraRef.current);
+        if (v.z >= 1.0) continue;
+        const bx = (v.x * 0.5 + 0.5) * w;
+        const by = (-(v.y * 0.5) + 0.5) * h;
+        const d = Math.hypot(bx - sx, by - sy);
+        if (d < minScreenDist) {
+          minScreenDist = d;
+          closestId = b.id;
         }
-
-        // B. Relativistic Supermassive Black Hole
-        if (b.type === 'black_hole') {
-          // Swirling Accretion Disk with Doppler beaming
-          ctx.save();
-          ctx.translate(screen.x, screen.y);
-          ctx.scale(1.0, 0.4);
-          const diskGrad = ctx.createRadialGradient(0, 0, radiusPx * 1.5, 0, 0, radiusPx * 4.5);
-          diskGrad.addColorStop(0, '#ffffff');
-          diskGrad.addColorStop(0.3, '#f59e0b');
-          diskGrad.addColorStop(0.7, '#ec4899');
-          diskGrad.addColorStop(1, 'transparent');
-          ctx.fillStyle = diskGrad;
-          ctx.beginPath();
-          ctx.arc(0, 0, radiusPx * 4.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-
-          // Einstein Ring Gravitational Lensing Arc
-          ctx.strokeStyle = '#00f0ff';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(screen.x, screen.y, radiusPx * 1.35, -0.4, 2.8);
-          ctx.stroke();
-
-          // Pure Event Horizon (Schwarzschild sphere)
-          ctx.fillStyle = '#000000';
-          ctx.beginPath();
-          ctx.arc(screen.x, screen.y, radiusPx, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.strokeStyle = '#8b5cf6';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-        // C. Neutron Star / Pulsar Synchrotron Beams
-        else if (b.type === 'pulsar') {
-          ctx.save();
-          ctx.translate(screen.x, screen.y);
-          ctx.rotate(b.spinAngle * 2);
-          const beamGrad = ctx.createLinearGradient(0, -radiusPx * 8, 0, radiusPx * 8);
-          beamGrad.addColorStop(0, '#00f0ff00');
-          beamGrad.addColorStop(0.5, '#00f0ffee');
-          beamGrad.addColorStop(1, '#00f0ff00');
-          ctx.fillStyle = beamGrad;
-          ctx.fillRect(-radiusPx * 0.25, -radiusPx * 8, radiusPx * 0.5, radiusPx * 16);
-          ctx.restore();
-
-          // Core Sphere
-          ctx.fillStyle = '#00f0ff';
-          ctx.beginPath();
-          ctx.arc(screen.x, screen.y, radiusPx, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        // D. Gas Giant, Terrestrial Planets, Stars
-        else {
-          // Atmospheric Rim & Corona Glow
-          const glowGrad = ctx.createRadialGradient(
-            screen.x,
-            screen.y,
-            radiusPx * 0.8,
-            screen.x,
-            screen.y,
-            radiusPx * 2.5
-          );
-          glowGrad.addColorStop(0, b.color + '88');
-          glowGrad.addColorStop(1, 'transparent');
-          ctx.fillStyle = glowGrad;
-          ctx.beginPath();
-          ctx.arc(screen.x, screen.y, radiusPx * 2.5, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Spherical Shading
-          const sphereGrad = ctx.createRadialGradient(
-            screen.x - radiusPx * 0.3,
-            screen.y - radiusPx * 0.3,
-            radiusPx * 0.1,
-            screen.x,
-            screen.y,
-            radiusPx
-          );
-          sphereGrad.addColorStop(0, '#ffffff');
-          sphereGrad.addColorStop(0.3, b.color);
-          sphereGrad.addColorStop(1, '#030712');
-
-          ctx.fillStyle = sphereGrad;
-          ctx.beginPath();
-          ctx.arc(screen.x, screen.y, radiusPx, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Atmospheric scattering rim
-          ctx.strokeStyle = b.color;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
-
-        // Velocity Vectors Overlay
-        if (showVelocityVectors) {
-          ctx.strokeStyle = '#22c55e';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.moveTo(screen.x, screen.y);
-          ctx.lineTo(screen.x + b.velocity.x * camera.zoom * 2.0, screen.y + b.velocity.y * camera.zoom * 2.0);
-          ctx.stroke();
-        }
-
-        // Selected Body Target Reticle
-        if (b.id === selectedBodyId) {
-          ctx.strokeStyle = '#00f0ff';
-          ctx.lineWidth = 1.5;
-          ctx.setLineDash([4, 4]);
-          ctx.beginPath();
-          ctx.arc(screen.x, screen.y, radiusPx + 8, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-
-        // Body Name Label
-        ctx.fillStyle = '#e2e8f0';
-        ctx.font = '11px Space Grotesk';
-        ctx.fillText(b.name, screen.x + radiusPx + 6, screen.y + 4);
       }
 
-      // 7. Slingshot Aim Vector Arrow
-      if (isSlingshotActive && slingshotStartRef.current && slingshotCurrentRef.current) {
-        const startScreen = worldToScreen(slingshotStartRef.current.x, slingshotStartRef.current.y);
-        const currScreen = worldToScreen(slingshotCurrentRef.current.x, slingshotCurrentRef.current.y);
-
-        // Pull-back line (red)
-        ctx.strokeStyle = '#ef4444aa';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.moveTo(startScreen.x, startScreen.y);
-        ctx.lineTo(currScreen.x, currScreen.y);
-        ctx.stroke();
-
-        // Launch trajectory preview arrow (cyan)
-        const launchEndScreen = {
-          x: startScreen.x + (startScreen.x - currScreen.x),
-          y: startScreen.y + (startScreen.y - currScreen.y),
-        };
-        ctx.strokeStyle = '#00f0ff';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(startScreen.x, startScreen.y);
-        ctx.lineTo(launchEndScreen.x, launchEndScreen.y);
-        ctx.stroke();
-
-        // Spawn point circle
-        ctx.fillStyle = '#00f0ff';
-        ctx.beginPath();
-        ctx.arc(startScreen.x, startScreen.y, 6, 0, Math.PI * 2);
-        ctx.fill();
+      if (closestId) {
+        onSelectBody(closestId);
       }
+    }
 
-      animId = requestAnimationFrame(render);
-    };
+    pState.isOrbiting = false;
+    pState.isPanning = false;
+  };
 
-    render();
-    return () => {
-      window.removeEventListener('resize', resize);
-      cancelAnimationFrame(animId);
-    };
-  }, [
-    bodies,
-    camera,
-    selectedBodyId,
-    engine,
-    showTrajectories,
-    showSpacetimeGrid,
-    showVelocityVectors,
-    isSlingshotActive,
-    worldToScreen,
-  ]);
+  const handlePointerCancel = (e: React.PointerEvent<HTMLDivElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    pinchDistRef.current = null;
+    const pState = pointerStateRef.current;
+    pState.isOrbiting = false;
+    pState.isPanning = false;
+    pState.slingshotStartWorld = null;
+    pState.slingshotCurrWorld = null;
+  };
+
+  // Double-Click Planet: Smoothly Focus & Follow in 3D Close-Up
+  const handleDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!cameraRef.current || !hudCanvasRef.current) return;
+    const rect = hudCanvasRef.current.getBoundingClientRect();
+    const sx = e.clientX - rect.left;
+    const sy = e.clientY - rect.top;
+    const w = hudCanvasRef.current.width;
+    const h = hudCanvasRef.current.height;
+
+    for (const b of bodies) {
+      if (b.isDestroyed) continue;
+      const v = new THREE.Vector3(b.position.x, 0, b.position.y);
+      v.project(cameraRef.current);
+      if (v.z >= 1.0) continue;
+      const bx = (v.x * 0.5 + 0.5) * w;
+      const by = (-(v.y * 0.5) + 0.5) * h;
+      if (Math.hypot(bx - sx, by - sy) < 38) {
+        onSelectBody(b.id);
+        setCameraFollow(true);
+        setActiveCamPreset('closeup');
+        const vRad = getVisualRadius(b, heroScale);
+        camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
+        camSphericalRef.current.desiredPitch = 0.42;
+        break;
+      }
+    }
+  };
+
+  // Wheel Zoom
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const factor = e.deltaY > 0 ? 1.14 : 0.88;
+    const cam = camSphericalRef.current;
+    cam.desiredDistance = Math.max(10.0, Math.min(1200.0, cam.desiredDistance * factor));
+  };
 
   return (
-    <canvas
-      ref={canvasRef}
-      onWheel={handleWheel}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={handleMouseUp}
-      className={`absolute inset-0 w-full h-full block ${
+    <div
+      className={`relative w-full h-full overflow-hidden select-none touch-none ${
         isSlingshotActive ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
       }`}
-    />
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerCancel}
+      onDoubleClick={handleDoubleClick}
+      onWheel={handleWheel}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {/* 1. Three.js WebGL 3D Viewport */}
+      <div ref={mountRef} className="absolute inset-0 w-full h-full" />
+
+      {/* 2. Projected 2D Tactical HUD Overlay Canvas */}
+      <canvas
+        ref={hudCanvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none"
+      />
+
+      {/* 3. Slingshot Active Banner */}
+      {isSlingshotActive && !hideBottomDock && (
+        <div className="absolute bottom-[6.75rem] lg:bottom-auto lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/92 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] backdrop-blur-md">
+          <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 animate-spin shrink-0" aria-hidden="true" />
+          <span className="text-[11px] sm:text-xs font-semibold text-cyan-100 text-center">
+            3D Slingshot Mode: Drag anywhere on the 3D grid to aim &amp; launch!
+          </span>
+        </div>
+      )}
+
+      {/* 4. Bottom-Center 3D Camera & Quick Planet Follow Dock */}
+      {!hideBottomDock && (
+      <div
+        className="absolute bottom-2 left-2 right-2 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto lg:max-w-[calc(100vw-35rem)] z-20 flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom-inset"
+        onMouseDown={(e) => e.stopPropagation()}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {/* Quick Planet Selector & Camera Lock Strip */}
+        {bodies.length > 0 && (
+          <div
+            role="region"
+            aria-label="Celestial bodies quick selector"
+            tabIndex={0}
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto no-scrollbar w-full lg:w-auto max-w-full"
+          >
+            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5 flex items-center gap-1 shrink-0">
+              <Focus className="w-3 h-3 text-cyan-400" aria-hidden="true" /> Bodies:
+            </span>
+            {bodies
+              .filter((b) => !b.isDestroyed)
+              .slice(0, 10)
+              .map((b) => {
+                const isSel = b.id === selectedBodyId;
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectBody(b.id);
+                      const vRad = getVisualRadius(b, heroScale);
+                      camSphericalRef.current.desiredTarget.set(b.position.x, 0, b.position.y);
+                      if (cameraFollow) {
+                        camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
+                      }
+                    }}
+                    onDoubleClick={() => {
+                      onSelectBody(b.id);
+                      setCameraFollow(true);
+                      setActiveCamPreset('closeup');
+                      const vRad = getVisualRadius(b, heroScale);
+                      camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
+                    }}
+                    className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium transition-all ${
+                      isSel
+                        ? 'bg-cyan-500/25 text-white border border-cyan-400 shadow-[0_0_12px_rgba(0,240,255,0.3)]'
+                        : 'bg-slate-900/80 text-slate-300 border border-slate-800 hover:border-slate-600 hover:text-white'
+                    }`}
+                  >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: b.color }}
+                    />
+                    <span className="truncate max-w-[80px]">{b.name}</span>
+                  </button>
+                );
+              })}
+          </div>
+        )}
+
+        {/* 3D Camera Angles & Scale Controls */}
+        <div className="flex flex-wrap items-center justify-center gap-1 px-2 sm:px-3 py-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl text-[11px] sm:text-xs w-full lg:w-auto">
+          <span className="hidden sm:flex text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-1 items-center gap-1 shrink-0">
+            <Camera className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> 3D View:
+          </span>
+
+          <button
+            type="button"
+            onClick={() => applyCameraPreset('cinema')}
+            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
+              activeCamPreset === 'cinema' && !cameraFollow
+                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+            title="3D Angled Overview of the Solar System"
+          >
+            <Move3d className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Orbit</span>
+            <span className="hidden sm:inline">3D Orbit</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyCameraPreset('funnel')}
+            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
+              activeCamPreset === 'funnel' && !cameraFollow
+                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+            title="Low-angle side profile to see the 3D Spacetime Gravity Funnel"
+          >
+            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Funnel</span>
+            <span className="hidden sm:inline">Gravity Funnel</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => applyCameraPreset('top')}
+            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
+              activeCamPreset === 'top' && !cameraFollow
+                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+            title="Top-Down Tactical Orbit Map"
+          >
+            <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">Top</span>
+            <span className="hidden sm:inline">Top Map</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const next = !cameraFollow;
+              setCameraFollow(next);
+              if (next) {
+                setActiveCamPreset('closeup');
+                const sel =
+                  bodies.find((b) => b.id === selectedBodyId) || bodies[3] || bodies[0];
+                if (sel) {
+                  const vRad = getVisualRadius(sel, heroScale);
+                  camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
+                  camSphericalRef.current.desiredPitch = 0.42;
+                }
+              }
+            }}
+            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
+              cameraFollow
+                ? 'bg-fuchsia-500 text-white font-bold shadow-md shadow-fuchsia-500/30'
+                : 'text-slate-300 hover:bg-slate-800'
+            }`}
+            title="Lock 3D camera onto selected planet and zoom in close"
+          >
+            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">{cameraFollow ? 'Following' : 'Follow'}</span>
+            <span className="hidden sm:inline">{cameraFollow ? 'Following Planet' : 'Follow Selected'}</span>
+          </button>
+
+          <div className="hidden sm:block w-[1px] h-4 bg-slate-800 mx-0.5" />
+
+          <button
+            type="button"
+            onClick={() => setHeroScale((prev) => !prev)}
+            className={`px-2 sm:px-2.5 py-1 rounded-xl font-mono text-[11px] transition flex items-center gap-1 whitespace-nowrap ${
+              heroScale
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                : 'bg-slate-900 text-slate-400 border border-slate-800'
+            }`}
+            title="Toggle exaggerated 3D planet scale for visibility vs 1:1 physics scale"
+          >
+            <Maximize2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span className="sm:hidden">{heroScale ? 'Hero' : '1:1'}</span>
+            <span className="hidden sm:inline">{heroScale ? 'Scale: 3D Hero' : 'Scale: 1:1 True'}</span>
+          </button>
+        </div>
+      </div>
+      )}
+    </div>
   );
-};
+});
+
+SpacetimeCanvas.displayName = 'SpacetimeCanvas';

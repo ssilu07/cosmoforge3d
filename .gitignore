@@ -33,6 +33,12 @@ ExportedObj/
 *.log
 *Log*.txt
 TestResults*.xml
+Assets/Editor/UnityCliTemp-*
+
+# Android signing secrets
+*.jks
+*.keystore
+*.p12
 
 # Node / Web
 node_modules/

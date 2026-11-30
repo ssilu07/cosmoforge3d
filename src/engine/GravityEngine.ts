@@ -3,7 +3,13 @@
 // Conforms to Technical Specifications Section 1, 2, 3
 // ============================================================================
 
-import { CelestialBodyData, ConicOrbitElements, Vector2D } from '../types';
+import {
+  CelestialBodyData,
+  ConicOrbitElements,
+  DeltaVDirection,
+  HabitabilityAssessment,
+  Vector2D,
+} from '../types';
 
 export class GravityEngine {
   public G: number = 1.0;
@@ -47,45 +53,55 @@ export class GravityEngine {
   }
 
   /**
-   * Symplectic Velocity Verlet Integrator Step:
+   * Symplectic Velocity Verlet Integrator Step with Sub-Stepping:
    * x(t + dt) = x(t) + v(t)*dt + 0.5 * a(t) * dt^2
    * v(t + dt) = v(t) + 0.5 * (a(t) + a(t + dt)) * dt
    */
   public stepVelocityVerlet(bodies: CelestialBodyData[], dt: number): void {
     if (bodies.length === 0 || dt === 0) return;
 
-    // Step 1: Initial accelerations a(t)
-    const a0 = this.computeAccelerations(bodies);
+    const maxSubDt = 0.008;
+    const steps = Math.min(80, Math.max(1, Math.ceil(Math.abs(dt) / maxSubDt)));
+    const subDt = dt / steps;
 
-    // Step 2: Update positions x(t + dt)
-    for (let i = 0; i < bodies.length; i++) {
-      const b = bodies[i];
-      if (b.isDestroyed) continue;
+    for (let s = 0; s < steps; s++) {
+      // Step 1: Initial accelerations a(t)
+      const a0 = this.computeAccelerations(bodies);
 
-      b.position.x += b.velocity.x * dt + 0.5 * a0[i].x * dt * dt;
-      b.position.y += b.velocity.y * dt + 0.5 * a0[i].y * dt * dt;
+      // Step 2: Update positions x(t + subDt)
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i];
+        if (b.isDestroyed) continue;
 
-      // Update rotational spin
-      b.spinAngle += b.spinSpeed * dt;
+        b.position.x += b.velocity.x * subDt + 0.5 * a0[i].x * subDt * subDt;
+        b.position.y += b.velocity.y * subDt + 0.5 * a0[i].y * subDt * subDt;
+      }
 
-      // Store trail history
-      if (!b.trail) b.trail = [];
-      b.trail.push({ x: b.position.x, y: b.position.y });
-      if (b.trail.length > 80) {
-        b.trail.shift();
+      // Step 3: Compute new accelerations a(t + subDt)
+      const a1 = this.computeAccelerations(bodies);
+
+      // Step 4: Update velocities v(t + subDt)
+      for (let i = 0; i < bodies.length; i++) {
+        const b = bodies[i];
+        if (b.isDestroyed) continue;
+
+        b.velocity.x += 0.5 * (a0[i].x + a1[i].x) * subDt;
+        b.velocity.y += 0.5 * (a0[i].y + a1[i].y) * subDt;
       }
     }
 
-    // Step 3: Compute new accelerations a(t + dt)
-    const a1 = this.computeAccelerations(bodies);
-
-    // Step 4: Update velocities v(t + dt)
+    // Update rotational spin & trail history once per frame
     for (let i = 0; i < bodies.length; i++) {
       const b = bodies[i];
       if (b.isDestroyed) continue;
 
-      b.velocity.x += 0.5 * (a0[i].x + a1[i].x) * dt;
-      b.velocity.y += 0.5 * (a0[i].y + a1[i].y) * dt;
+      b.spinAngle += b.spinSpeed * Math.min(dt, 0.05);
+
+      if (!b.trail) b.trail = [];
+      b.trail.push({ x: b.position.x, y: b.position.y });
+      if (b.trail.length > 110) {
+        b.trail.shift();
+      }
     }
   }
 
@@ -278,16 +294,20 @@ export class GravityEngine {
       for (let j = 0; j < bodies.length; j++) {
         if (i === j) continue;
         const moon = bodies[j];
-        if (moon.isDestroyed || moon.mass >= primary.mass || moon.radius <= 0) continue;
+        // Fluid Roche tidal disruption applies to natural moons & asteroids held together by self-gravity,
+        // not rigid tensile-strength spacecraft or stellar/compact bodies.
+        if (
+          moon.isDestroyed ||
+          (moon.type !== 'moon' && moon.type !== 'asteroid') ||
+          moon.mass >= primary.mass ||
+          moon.radius <= 0
+        ) {
+          continue;
+        }
 
-        const volP = (4.0 / 3.0) * Math.PI * Math.pow(primary.radius, 3);
-        const volM = (4.0 / 3.0) * Math.PI * Math.pow(moon.radius, 3);
-        const rhoP = primary.mass / volP;
-        const rhoM = moon.mass / volM;
+        const dRoche = this.calculateRocheLimit(primary, moon);
+        if (dRoche <= 0) continue;
 
-        if (rhoM <= 0) continue;
-
-        const dRoche = 2.44 * primary.radius * Math.cbrt(rhoP / rhoM);
         const dx = moon.position.x - primary.position.x;
         const dy = moon.position.y - primary.position.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
@@ -304,6 +324,260 @@ export class GravityEngine {
         }
       }
     }
+  }
+
+  /**
+   * Computes fluid Roche limit radius around primary for a given satellite.
+   */
+  public calculateRocheLimit(primary: CelestialBodyData, satellite: CelestialBodyData): number {
+    if (primary.radius <= 0 || satellite.radius <= 0 || satellite.mass <= 0 || primary.mass <= 0) {
+      return 0;
+    }
+    const volP = (4.0 / 3.0) * Math.PI * Math.pow(primary.radius, 3);
+    const volM = (4.0 / 3.0) * Math.PI * Math.pow(satellite.radius, 3);
+    const rhoP = primary.mass / volP;
+    const rhoM = satellite.mass / volM;
+    if (rhoM <= 0) return 0;
+    return 2.44 * primary.radius * Math.cbrt(rhoP / rhoM);
+  }
+
+  /**
+   * Computes scaled luminosity factor and inner/outer Goldilocks Habitable Zone radii for a star.
+   * Calibrated so a Sun-like star (R=9.5, T=5778K) places Earth (82 AU, 288 K) squarely inside [64.4, 100.6].
+   */
+  public computeHabitableZone(star: CelestialBodyData): { lumRel: number; inner: number; outer: number } {
+    const radRatio = Math.max(0.4, Math.min(2.2, star.radius / 9.5));
+    const tempRatio = Math.max(0.35, Math.min(2.5, star.temperature / 5778.0));
+    const lumRel = Math.pow(radRatio, 1.5) * Math.pow(tempRatio, 2.2);
+    const sqrtLum = Math.sqrt(lumRel);
+    return {
+      lumRel,
+      inner: 64.4 * sqrtLum,
+      outer: 100.6 * sqrtLum,
+    };
+  }
+
+  /**
+   * Dynamically updates radiative equilibrium temperatures of planets, moons, and asteroids
+   * based on distance and luminosity of active stars.
+   */
+  public updatePlanetaryTemperatures(bodies: CelestialBodyData[]): void {
+    const stars = bodies.filter(
+      (b) => !b.isDestroyed && (b.type === 'star' || b.type === 'hypergiant')
+    );
+    if (stars.length === 0) return;
+
+    for (const body of bodies) {
+      if (
+        body.isDestroyed ||
+        (body.type !== 'terrestrial' &&
+          body.type !== 'gas_giant' &&
+          body.type !== 'moon' &&
+          body.type !== 'asteroid')
+      ) {
+        continue;
+      }
+
+      let flux = 0;
+      for (const star of stars) {
+        const { lumRel } = this.computeHabitableZone(star);
+        const dx = body.position.x - star.position.x;
+        const dy = body.position.y - star.position.y;
+        const distSq = Math.max(star.radius * star.radius * 1.4, dx * dx + dy * dy);
+        flux += (lumRel * 82.0 * 82.0) / distSq;
+      }
+
+      const eqTemp = Math.max(40, Math.min(2400, 288.0 * Math.pow(Math.max(0.0004, flux), 0.25)));
+      body.temperature += (eqTemp - body.temperature) * 0.12;
+    }
+  }
+
+  /**
+   * Evaluates astrobiological habitability for a selected body.
+   */
+  public assessHabitability(
+    body: CelestialBodyData,
+    allBodies: CelestialBodyData[]
+  ): HabitabilityAssessment {
+    const tempKelvin = body.temperature;
+    const tempCelsius = tempKelvin - 273.15;
+
+    if (body.type === 'spacecraft') {
+      return {
+        score: 0,
+        status: 'Spacecraft',
+        label: 'Artificial Craft',
+        tempKelvin,
+        tempCelsius,
+        hzInner: null,
+        hzOuter: null,
+        distanceToStar: null,
+      };
+    }
+
+    if (
+      body.type === 'star' ||
+      body.type === 'hypergiant' ||
+      body.type === 'pulsar' ||
+      body.type === 'black_hole'
+    ) {
+      return {
+        score: 0,
+        status: 'Exotic',
+        label: body.type === 'black_hole' ? 'Relativistic Singularity' : 'Stellar / Compact Body',
+        tempKelvin,
+        tempCelsius,
+        hzInner: null,
+        hzOuter: null,
+        distanceToStar: null,
+      };
+    }
+
+    const stars = allBodies.filter(
+      (b) => !b.isDestroyed && (b.type === 'star' || b.type === 'hypergiant')
+    );
+
+    let nearestStar: CelestialBodyData | null = null;
+    let minDist = Infinity;
+    for (const s of stars) {
+      const d = Math.hypot(body.position.x - s.position.x, body.position.y - s.position.y);
+      if (d < minDist) {
+        minDist = d;
+        nearestStar = s;
+      }
+    }
+
+    const hz = nearestStar ? this.computeHabitableZone(nearestStar) : null;
+    const distanceToStar = nearestStar ? minDist : null;
+
+    if (body.type === 'gas_giant') {
+      const inZone = hz && distanceToStar !== null && distanceToStar >= hz.inner && distanceToStar <= hz.outer;
+      return {
+        score: inZone ? 22 : 6,
+        status: 'No Surface',
+        label: inZone ? 'Gas Giant (Habitable Moons Possible)' : 'Gas Giant (No Solid Surface)',
+        tempKelvin,
+        tempCelsius,
+        hzInner: hz?.inner ?? null,
+        hzOuter: hz?.outer ?? null,
+        distanceToStar,
+      };
+    }
+
+    // Thermal score (peaks at 288 K, liquid water window 260 K .. 325 K)
+    let thermalScore = 0;
+    if (tempKelvin >= 260 && tempKelvin <= 325) {
+      thermalScore = 100 - Math.abs(tempKelvin - 288) * 0.8;
+    } else if (tempKelvin < 260) {
+      thermalScore = Math.max(0, 65 - (260 - tempKelvin) * 0.65);
+    } else {
+      thermalScore = Math.max(0, 65 - (tempKelvin - 325) * 0.45);
+    }
+
+    // Mass/atmosphere retention bonus (terrestrial ideal 0.3..15 M_earth)
+    const massFactor =
+      body.type === 'moon' || body.type === 'asteroid'
+        ? 0.72
+        : body.mass >= 0.3 && body.mass <= 20
+        ? 1.0
+        : body.mass < 0.3
+        ? 0.78
+        : 0.65;
+
+    const score = Math.round(Math.max(0, Math.min(100, thermalScore * massFactor)));
+
+    let status: HabitabilityAssessment['status'] = 'Habitable';
+    let label = 'Liquid Water Zone';
+    if (tempKelvin > 325) {
+      status = 'Too Hot';
+      label = tempKelvin > 500 ? 'Molten / Runaway Greenhouse' : 'Too Hot (Surface Boiling)';
+    } else if (tempKelvin < 260) {
+      status = 'Frozen';
+      label = tempKelvin < 150 ? 'Cryogenic Ice World' : 'Frozen (Sub-Zero)';
+    } else if (body.type === 'moon') {
+      label = 'Temperate Exomoon';
+    }
+
+    return {
+      score,
+      status,
+      label,
+      tempKelvin,
+      tempCelsius,
+      hzInner: hz?.inner ?? null,
+      hzOuter: hz?.outer ?? null,
+      distanceToStar,
+    };
+  }
+
+  /**
+   * Applies an accurate vector Δv thruster burn along Prograde, Retrograde, Radial-Out, or Radial-In.
+   */
+  public applyDeltaVBurn(
+    body: CelestialBodyData,
+    direction: DeltaVDirection,
+    dvMag: number,
+    referenceBody?: CelestialBodyData
+  ): number {
+    if (dvMag <= 0) return 0;
+
+    const rvx = referenceBody ? body.velocity.x - referenceBody.velocity.x : body.velocity.x;
+    const rvy = referenceBody ? body.velocity.y - referenceBody.velocity.y : body.velocity.y;
+    const speed = Math.hypot(rvx, rvy);
+
+    let tx = 1;
+    let ty = 0;
+    if (speed > 1e-6) {
+      tx = rvx / speed;
+      ty = rvy / speed;
+    } else if (referenceBody) {
+      const dx = body.position.x - referenceBody.position.x;
+      const dy = body.position.y - referenceBody.position.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 1e-6) {
+        tx = -dy / d;
+        ty = dx / d;
+      }
+    }
+
+    // Radial outward direction (away from referenceBody, or +90 deg normal to tangent)
+    let rx = ty;
+    let ry = -tx;
+    if (referenceBody) {
+      const dx = body.position.x - referenceBody.position.x;
+      const dy = body.position.y - referenceBody.position.y;
+      const d = Math.hypot(dx, dy);
+      if (d > 1e-6) {
+        rx = dx / d;
+        ry = dy / d;
+      }
+    }
+
+    let dvx = 0;
+    let dvy = 0;
+    switch (direction) {
+      case 'prograde':
+        dvx = tx * dvMag;
+        dvy = ty * dvMag;
+        break;
+      case 'retrograde':
+        dvx = -tx * dvMag;
+        dvy = -ty * dvMag;
+        break;
+      case 'radial_out':
+        dvx = rx * dvMag;
+        dvy = ry * dvMag;
+        break;
+      case 'radial_in':
+        dvx = -rx * dvMag;
+        dvy = -ry * dvMag;
+        break;
+    }
+
+    body.velocity.x += dvx;
+    body.velocity.y += dvy;
+    body.deltaVUsed = (body.deltaVUsed ?? 0) + dvMag;
+    return dvMag;
   }
 
   /**

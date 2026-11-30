@@ -84,6 +84,47 @@ export const Icon3D: React.FC<Icon3DProps> = ({
         ctx.strokeStyle = '#00f0ff';
         ctx.lineWidth = 2;
         ctx.stroke();
+      } else if (type === 'spacecraft') {
+        // Sleek orbital spacecraft icon with twin solar wings & gold foil bus
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(Math.sin(angle * 0.6) * 0.25 - 0.35);
+
+        // Solar array wings
+        const wingGrad = ctx.createLinearGradient(-r * 1.4, -4, r * 1.4, 4);
+        wingGrad.addColorStop(0, '#1d4ed8');
+        wingGrad.addColorStop(0.5, '#38bdf8');
+        wingGrad.addColorStop(1, '#1d4ed8');
+        ctx.fillStyle = wingGrad;
+        ctx.fillRect(-r * 1.45, -3.5, r * 0.95, 7);
+        ctx.fillRect(r * 0.5, -3.5, r * 0.95, 7);
+        ctx.strokeStyle = '#bae6fd';
+        ctx.lineWidth = 0.8;
+        ctx.strokeRect(-r * 1.45, -3.5, r * 0.95, 7);
+        ctx.strokeRect(r * 0.5, -3.5, r * 0.95, 7);
+
+        // Gold foil central bus
+        ctx.fillStyle = '#fbbf24';
+        ctx.beginPath();
+        ctx.roundRect(-r * 0.42, -r * 0.42, r * 0.84, r * 0.84, 3);
+        ctx.fill();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Dish antenna & cyan ion plume
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, -r * 0.48, r * 0.35, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+
+        ctx.fillStyle = '#00f0ff';
+        ctx.beginPath();
+        ctx.arc(0, r * 0.58, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
       } else if (type === 'pulsar') {
         // Relativistic synchrotron radiation beam
         ctx.save();

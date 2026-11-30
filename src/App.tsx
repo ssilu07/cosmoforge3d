@@ -1,16 +1,23 @@
 // ============================================================================
-// CosmoForge Web: Master Application Component
+// CosmoForge Web: Master Application Component (True 3D Edition)
 // ============================================================================
 
-import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { CelestialBodyData, WorkbenchMode, BodyType, Vector2D } from './types';
+import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { CelestialBodyData, WorkbenchMode, BodyType, Vector2D, DeltaVDirection } from './types';
 import { GravityEngine } from './engine/GravityEngine';
 import { CosmicAudioSynth } from './engine/CosmicAudioSynth';
-import { SpacetimeCanvas } from './components/SpacetimeCanvas';
+import { SpacetimeCanvas, ExplosionEventData, SpacetimeCanvasHandle } from './components/SpacetimeCanvas';
 import { TopHeader } from './components/TopHeader';
 import { CelestialDrawer } from './components/CelestialDrawer';
 import { TelemetryInspector } from './components/TelemetryInspector';
 import { PuzzleOverlay, PUZZLE_MISSIONS } from './components/PuzzleOverlay';
+import { RealMissionsOverlay } from './components/RealMissionsOverlay';
+import { GUIDED_LABS, GuidedLabsOverlay } from './components/GuidedLabsOverlay';
+import { DirectorDock } from './components/DirectorDock';
+import { ShareDialog } from './components/ShareDialog';
+import { REAL_MISSIONS } from './data/realMissions';
+import { buildShareableUniverseUrl, readSharedUniverseFromLocation } from './engine/UniverseSerializer';
+import { Sparkles } from 'lucide-react';
 
 export const App: React.FC = () => {
   const engine = useMemo(() => new GravityEngine(), []);
@@ -27,9 +34,14 @@ export const App: React.FC = () => {
   const [showTrajectories, setShowTrajectories] = useState<boolean>(true);
   const [showSpacetimeGrid, setShowSpacetimeGrid] = useState<boolean>(true);
   const [showVelocityVectors, setShowVelocityVectors] = useState<boolean>(false);
+  const [showHabitableZone, setShowHabitableZone] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
 
-  // Puzzle State
+  // 3D Particle Explosions & Toast Feed
+  const [explosions, setExplosions] = useState<ExplosionEventData[]>([]);
+  const [eventToast, setEventToast] = useState<string | null>(null);
+
+  // Puzzle & Real Mission State
   const [puzzleIndex, setPuzzleIndex] = useState<number>(0);
   const [puzzleElapsed, setPuzzleElapsed] = useState<number>(0);
   const [puzzleResult, setPuzzleResult] = useState<{
@@ -44,10 +56,69 @@ export const App: React.FC = () => {
     feedback: 'Select or launch bodies to begin.',
   });
 
+  const [missionIndex, setMissionIndex] = useState<number>(0);
+  const [missionElapsed, setMissionElapsed] = useState<number>(0);
+  const [labIndex, setLabIndex] = useState<number>(0);
+
+  // Responsive Mobile Breakpoint & Overlay Drawer State
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
+  const [isDrawerOpen, setIsDrawerOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  // Director Mode & Capture State
+  const [isDirectorMode, setIsDirectorMode] = useState<boolean>(false);
+  const [autoOrbit, setAutoOrbit] = useState<boolean>(false);
+  const [directorHideLabels, setDirectorHideLabels] = useState<boolean>(false);
+  const [directorCaption, setDirectorCaption] = useState<string>('');
+  const [isRecording, setIsRecording] = useState<boolean>(false);
+  const [recordingSeconds, setRecordingSeconds] = useState<number>(0);
+
+  // Share Dialog State
+  const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
+  const [shareUrl, setShareUrl] = useState<string>('');
+  const [snapshotDataUrl, setSnapshotDataUrl] = useState<string | null>(null);
+
+  const canvasHandleRef = useRef<SpacetimeCanvasHandle>(null);
+  const recorderRef = useRef<{ mediaRecorder: MediaRecorder; stopStream: () => void } | null>(null);
+  const recordTimerRef = useRef<number | null>(null);
+
+  // Refs for stable 60 FPS physics loop (avoids tearing down rAF every frame)
+  const bodiesRef = useRef<CelestialBodyData[]>(bodies);
+  bodiesRef.current = bodies;
+  const isPausedRef = useRef<boolean>(isPaused);
+  isPausedRef.current = isPaused;
+  const timeScaleRef = useRef<number>(timeScale);
+  timeScaleRef.current = timeScale;
+  const modeRef = useRef<WorkbenchMode>(mode);
+  modeRef.current = mode;
+  const puzzleIndexRef = useRef<number>(puzzleIndex);
+  puzzleIndexRef.current = puzzleIndex;
+  const puzzleElapsedRef = useRef<number>(puzzleElapsed);
+  puzzleElapsedRef.current = puzzleElapsed;
+
   // Circular history buffer for reverse time rewind
   const historyBufferRef = useRef<CelestialBodyData[][]>([]);
 
-  // Initialize Standard Solar System
+  const triggerEventToast = (msg: string) => {
+    setEventToast(msg);
+  };
+
+  useEffect(() => {
+    if (!eventToast) return;
+    const t = setTimeout(() => setEventToast(null), 4200);
+    return () => clearTimeout(t);
+  }, [eventToast]);
+
+  // Initialize Standard 3D Solar System with Golden-Angle Orbital Distribution
   const initSolarSystem = () => {
     const G = 1.0;
     const mSun = 10000.0;
@@ -59,24 +130,40 @@ export const App: React.FC = () => {
       mass: number,
       radius: number,
       dist: number,
+      angle: number,
       color: string,
       temp: number
     ): CelestialBodyData => {
       const vCirc = Math.sqrt((G * mSun) / dist);
+      const px = Math.cos(angle) * dist;
+      const py = Math.sin(angle) * dist;
+      const vx = -Math.sin(angle) * vCirc;
+      const vy = Math.cos(angle) * vCirc;
+
+      // Pre-populate 45 trail points along the orbital arc so 3D tracks show immediately
+      const trail: Vector2D[] = [];
+      for (let i = 45; i >= 1; i--) {
+        const pastAngle = angle - i * 0.045;
+        trail.push({
+          x: Math.cos(pastAngle) * dist,
+          y: Math.sin(pastAngle) * dist,
+        });
+      }
+
       return {
         id,
         name,
         type,
         mass,
         radius,
-        position: { x: dist, y: 0 },
-        velocity: { x: 0, y: vCirc },
+        position: { x: px, y: py },
+        velocity: { x: vx, y: vy },
         color,
-        trail: [],
+        trail,
         temperature: temp,
         coreFuel: 0,
-        spinAngle: 0,
-        spinSpeed: 0.04,
+        spinAngle: Math.random() * Math.PI,
+        spinSpeed: 0.45,
         isDestroyed: false,
       };
     };
@@ -88,7 +175,7 @@ export const App: React.FC = () => {
         name: 'Sun',
         type: 'star',
         mass: mSun,
-        radius: 8.0,
+        radius: 9.5,
         position: { x: 0, y: 0 },
         velocity: { x: 0, y: 0 },
         color: '#f59e0b',
@@ -96,39 +183,39 @@ export const App: React.FC = () => {
         temperature: 5778,
         coreFuel: 1.0,
         spinAngle: 0,
-        spinSpeed: 0.01,
+        spinSpeed: 0.12,
         isDestroyed: false,
       },
-      createPlanet('mercury', 'Mercury', 'terrestrial', 0.055, 0.8, 30.0, '#94a3b8', 440),
-      createPlanet('venus', 'Venus', 'terrestrial', 0.815, 1.2, 50.0, '#e2e8f0', 737),
-      createPlanet('earth', 'Earth', 'terrestrial', 1.0, 1.4, 75.0, '#38bdf8', 288),
-      createPlanet('mars', 'Mars', 'terrestrial', 0.107, 1.0, 105.0, '#ef4444', 210),
-      createPlanet('jupiter', 'Jupiter', 'gas_giant', 318.0, 4.0, 160.0, '#fbbf24', 165),
-      createPlanet('saturn', 'Saturn', 'gas_giant', 95.0, 3.2, 230.0, '#fde047', 134),
+      createPlanet('mercury', 'Mercury', 'terrestrial', 0.055, 0.85, 34.0, 0.4, '#94a3b8', 440),
+      createPlanet('venus', 'Venus', 'terrestrial', 0.815, 1.25, 54.0, 2.1, '#eab308', 737),
+      createPlanet('earth', 'Earth', 'terrestrial', 8.0, 1.45, 82.0, -0.75, '#38bdf8', 288),
+      createPlanet('mars', 'Mars', 'terrestrial', 0.5, 1.1, 114.0, 1.15, '#ef4444', 210),
+      createPlanet('jupiter', 'Jupiter', 'gas_giant', 24.0, 3.8, 162.0, -2.35, '#fb923c', 165),
+      createPlanet('saturn', 'Saturn', 'gas_giant', 12.0, 3.2, 224.0, 0.35, '#fde047', 134),
     ];
 
-    // Add Moon to Earth
+    // Add Moon to Earth inside Earth's stable gravitational Hill sphere
     const earth = initialBodies[3];
-    const rMoon = 3.2;
+    const rMoon = 3.4;
     const vMoon = Math.sqrt((G * earth.mass) / rMoon);
     initialBodies.push({
       id: 'moon',
       name: 'Moon',
       type: 'moon',
-      mass: 0.0123,
-      radius: 0.45,
-      position: { x: earth.position.x + rMoon, y: 0 },
-      velocity: { x: 0, y: earth.velocity.y + vMoon },
+      mass: 0.06,
+      radius: 0.22,
+      position: { x: earth.position.x + rMoon, y: earth.position.y },
+      velocity: { x: earth.velocity.x, y: earth.velocity.y + vMoon },
       color: '#cbd5e1',
       trail: [],
       temperature: 250,
       coreFuel: 0,
       spinAngle: 0,
-      spinSpeed: 0.02,
+      spinSpeed: 0.25,
       isDestroyed: false,
     });
 
-    // Add Saturn Rings
+    // Add Saturn 3D Rings
     const saturn = initialBodies[6];
     saturn.rings = {
       innerRadius: saturn.radius * 1.4,
@@ -137,33 +224,120 @@ export const App: React.FC = () => {
     };
 
     setBodies(initialBodies);
-    setSelectedBodyId('earth');
+    setSelectedBodyId(window.innerWidth >= 1024 ? 'earth' : null);
   };
 
-  // Initialize on mount
+  // Initialize on mount (load shared universe from ?u= if present, else Solar System)
   useEffect(() => {
-    initSolarSystem();
+    let cancelled = false;
     audio.init();
-  }, []);
+
+    (async () => {
+      const shared = await readSharedUniverseFromLocation();
+      if (cancelled) return;
+      if (shared && shared.bodies.length > 0) {
+        setMode(shared.mode);
+        setBodies(shared.bodies);
+        setSelectedBodyId(shared.selectedBodyId);
+        setTimeScale(shared.timeScale);
+        setShowTrajectories(shared.showTrajectories);
+        setShowSpacetimeGrid(shared.showSpacetimeGrid);
+        setShowVelocityVectors(shared.showVelocityVectors);
+        if (shared.missionIndex !== undefined && REAL_MISSIONS[shared.missionIndex]) {
+          setMissionIndex(shared.missionIndex);
+        }
+        if (shared.puzzleIndex !== undefined && PUZZLE_MISSIONS[shared.puzzleIndex]) {
+          setPuzzleIndex(shared.puzzleIndex);
+        }
+        if (shared.labIndex !== undefined && GUIDED_LABS[shared.labIndex]) {
+          setLabIndex(shared.labIndex);
+        }
+        if (shared.showHabitableZone !== undefined) {
+          setShowHabitableZone(shared.showHabitableZone);
+        }
+        if (shared.caption) {
+          setDirectorCaption(shared.caption);
+        }
+        triggerEventToast('🌌 Loaded shared universe from link!');
+      } else {
+        initSolarSystem();
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [audio]);
+
+  // Global Keyboard Shortcuts (H = Director Mode, Space = Play/Pause)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (isShareOpen) return;
+
+      if (e.key === 'h' || e.key === 'H') {
+        setIsDirectorMode((prev) => !prev);
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        setIsPaused((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isShareOpen]);
 
   // Handle Mode Change
   const handleModeChange = (newMode: WorkbenchMode) => {
     setMode(newMode);
     setSelectedBodyId(null);
+    setIsDrawerOpen(false);
     historyBufferRef.current = [];
+    setIsSlingshotActive(false);
+
+    const desktopView = window.innerWidth >= 1024;
 
     if (newMode === 'solar_system') {
       initSolarSystem();
+      setDirectorCaption('');
       setIsPaused(false);
       setTimeScale(1.0);
     } else if (newMode === 'sandbox') {
       setBodies([]);
+      setDirectorCaption('');
+      setIsSlingshotActive(true);
       setIsPaused(false);
       setTimeScale(1.0);
+    } else if (newMode === 'labs') {
+      const lab = GUIDED_LABS[0];
+      const labBodies = lab.setup();
+      setLabIndex(0);
+      setBodies(labBodies);
+      setSelectedBodyId(desktopView ? (labBodies[1]?.id ?? null) : null);
+      setShowHabitableZone(true);
+      setDirectorCaption('');
+      setIsPaused(false);
+      setTimeScale(1.0);
+    } else if (newMode === 'missions') {
+      const mission = REAL_MISSIONS[0];
+      const missionBodies = mission.setup();
+      setMissionIndex(0);
+      setMissionElapsed(0);
+      setBodies(missionBodies);
+      setSelectedBodyId(desktopView ? (missionBodies[2]?.id ?? null) : null);
+      setDirectorCaption(mission.defaultCaption);
+      setIsPaused(false);
+      setTimeScale(mission.recommendedTimeScale);
     } else if (newMode === 'puzzles') {
       setPuzzleIndex(0);
       setPuzzleElapsed(0);
       setBodies(PUZZLE_MISSIONS[0].setup());
+      setDirectorCaption('');
       setIsPaused(false);
       setTimeScale(1.0);
     }
@@ -172,7 +346,7 @@ export const App: React.FC = () => {
   // Slingshot Launch Handler
   const handleSlingshotLaunch = (pos: Vector2D, vel: Vector2D) => {
     let mass = 1.0;
-    let radius = 1.0;
+    let radius = 1.2;
     let color = '#38bdf8';
     let temp = 288;
     let fuel = 0;
@@ -180,31 +354,38 @@ export const App: React.FC = () => {
     switch (selectedPreset) {
       case 'asteroid':
         mass = 0.001;
-        radius = 0.4;
+        radius = 0.5;
         color = '#94a3b8';
         temp = 180;
         break;
       case 'moon':
         mass = 0.012;
-        radius = 0.55;
+        radius = 0.65;
         color = '#cbd5e1';
         temp = 220;
         break;
+      case 'spacecraft':
+        mass = 0.0005;
+        radius = 0.6;
+        color = '#fbbf24';
+        temp = 295;
+        fuel = 1.0;
+        break;
       case 'terrestrial':
         mass = 1.0;
-        radius = 1.2;
+        radius = 1.45;
         color = '#38bdf8';
         temp = 288;
         break;
       case 'gas_giant':
         mass = 318.0;
-        radius = 3.6;
-        color = '#fbbf24';
+        radius = 3.8;
+        color = '#fb923c';
         temp = 160;
         break;
       case 'star':
         mass = 1000.0;
-        radius = 6.0;
+        radius = 6.5;
         color = '#f59e0b';
         temp = 5778;
         fuel = 1.0;
@@ -218,13 +399,13 @@ export const App: React.FC = () => {
         break;
       case 'pulsar':
         mass = 1800.0;
-        radius = 1.2;
+        radius = 1.5;
         color = '#00f0ff';
         temp = 1e6;
         break;
       case 'black_hole':
         mass = 50000.0;
-        radius = 3.0;
+        radius = 3.5;
         color = '#8b5cf6';
         temp = 10;
         break;
@@ -233,7 +414,7 @@ export const App: React.FC = () => {
     const id = `body_${Date.now()}`;
     const newBody: CelestialBodyData = {
       id,
-      name: `${selectedPreset.replace('_', ' ').toUpperCase()}_${bodies.length + 1}`,
+      name: `${selectedPreset.replace('_', ' ').toUpperCase()}-${bodies.length + 1}`,
       type: selectedPreset,
       mass,
       radius,
@@ -244,75 +425,288 @@ export const App: React.FC = () => {
       temperature: temp,
       coreFuel: fuel,
       spinAngle: 0,
-      spinSpeed: selectedPreset === 'pulsar' ? 12.0 : 0.05,
+      spinSpeed: selectedPreset === 'pulsar' ? 12.0 : 0.45,
       isDestroyed: false,
+      rings:
+        selectedPreset === 'gas_giant'
+          ? {
+              innerRadius: radius * 1.4,
+              outerRadius: radius * 2.5,
+              color: '#fde047',
+            }
+          : undefined,
     };
 
     setBodies((prev) => [...prev, newBody]);
-    setSelectedBodyId(id);
+    if (!isMobile || mode !== 'puzzles') {
+      setSelectedBodyId(id);
+    }
     audio.playLaunchBurst();
+    triggerEventToast(`🚀 Launched ${newBody.name} into 3D Spacetime!`);
+  };
+
+  // Interactive Orbital Thrusters (Absolute or Relative-to-Target Δv Burns)
+  const handleAdjustVelocity = useCallback(
+    (bodyId: string, factor: number, relativeToBodyId?: string) => {
+      setBodies((prev) => {
+        const refBody = relativeToBodyId
+          ? prev.find((b) => b.id === relativeToBodyId && !b.isDestroyed)
+          : undefined;
+        return prev.map((b) => {
+          if (b.id !== bodyId) return b;
+          if (refBody) {
+            return {
+              ...b,
+              velocity: {
+                x: refBody.velocity.x + (b.velocity.x - refBody.velocity.x) * factor,
+                y: refBody.velocity.y + (b.velocity.y - refBody.velocity.y) * factor,
+              },
+            };
+          }
+          return {
+            ...b,
+            velocity: {
+              x: b.velocity.x * factor,
+              y: b.velocity.y * factor,
+            },
+          };
+        });
+      });
+      audio.playLaunchBurst();
+      triggerEventToast(
+        factor < 1
+          ? `🔥 Retrograde Δv Burn executed on spacecraft!`
+          : `🔥 Prograde Δv Burn executed on spacecraft!`
+      );
+    },
+    [audio]
+  );
+
+  // Vector Δv Thruster Burn (Prograde, Retrograde, Radial Out, Radial In)
+  const handleDeltaVBurn = useCallback(
+    (bodyId: string, direction: DeltaVDirection, dvMag: number) => {
+      setBodies((prev) => {
+        const active = prev.filter((b) => !b.isDestroyed && b.id !== bodyId);
+        const refBody = active.reduce<CelestialBodyData | undefined>(
+          (best, b) => (!best || b.mass > best.mass ? b : best),
+          undefined
+        );
+        return prev.map((b) => {
+          if (b.id !== bodyId) return b;
+          const cloned = structuredClone(b);
+          engine.applyDeltaVBurn(cloned, direction, dvMag, refBody);
+          return cloned;
+        });
+      });
+      audio.playLaunchBurst();
+      triggerEventToast(`🔥 ${direction.replace('_', ' ').toUpperCase()} burn (${dvMag.toFixed(2)} km/s Δv)`);
+    },
+    [audio, engine]
+  );
+
+  // Instant Tangential Circularization Burn (e -> 0)
+  const handleCircularize = useCallback(
+    (bodyId: string) => {
+      const curBodies = bodiesRef.current;
+      const targetNow = curBodies.find((b) => b.id === bodyId && !b.isDestroyed);
+      const attractorNow = curBodies
+        .filter((b) => !b.isDestroyed && b.id !== bodyId)
+        .reduce<CelestialBodyData | undefined>(
+          (best, b) => (!best || b.mass > best.mass ? b : best),
+          undefined
+        );
+      if (!targetNow || !attractorNow) return;
+
+      const rxNow = targetNow.position.x - attractorNow.position.x;
+      const ryNow = targetNow.position.y - attractorNow.position.y;
+      const rNow = Math.hypot(rxNow, ryNow);
+      if (rNow < 1e-4) return;
+
+      const rvxNow = targetNow.velocity.x - attractorNow.velocity.x;
+      const rvyNow = targetNow.velocity.y - attractorNow.velocity.y;
+      const signNow = rxNow * rvyNow - ryNow * rvxNow >= 0 ? 1 : -1;
+      const vCircNow = Math.sqrt((engine.G * (attractorNow.mass + targetNow.mass)) / rNow);
+      const newVxNow = attractorNow.velocity.x + ((-signNow * ryNow) / rNow) * vCircNow;
+      const newVyNow = attractorNow.velocity.y + ((signNow * rxNow) / rNow) * vCircNow;
+      const spentDv = Math.hypot(newVxNow - targetNow.velocity.x, newVyNow - targetNow.velocity.y);
+
+      setBodies((prev) =>
+        prev.map((b) =>
+          b.id === bodyId
+            ? {
+                ...b,
+                velocity: { x: newVxNow, y: newVyNow },
+                deltaVUsed: (b.deltaVUsed ?? 0) + spentDv,
+              }
+            : b
+        )
+      );
+      audio.playLaunchBurst();
+      triggerEventToast(`🎯 Orbit circularized (Δv = ${spentDv.toFixed(2)} km/s)!`);
+    },
+    [audio, engine]
+  );
+
+  // Spawn an Orbiting Moon around the Selected Body
+  const handleSpawnMoon = (parent: CelestialBodyData) => {
+    const rOrbit = Math.max(6.0, parent.radius * 3.0);
+    const vOrbit = Math.sqrt((engine.G * parent.mass) / rOrbit);
+    const moonId = `moon_${Date.now()}`;
+    const newMoon: CelestialBodyData = {
+      id: moonId,
+      name: `${parent.name} Moon`,
+      type: 'moon',
+      mass: Math.max(0.01, parent.mass * 0.002),
+      radius: Math.max(0.55, parent.radius * 0.28),
+      position: { x: parent.position.x + rOrbit, y: parent.position.y },
+      velocity: { x: parent.velocity.x, y: parent.velocity.y + vOrbit },
+      color: '#e2e8f0',
+      trail: [],
+      temperature: 180,
+      coreFuel: 0,
+      spinAngle: 0,
+      spinSpeed: 0.35,
+      isDestroyed: false,
+    };
+    setBodies((prev) => [...prev, newMoon]);
+    setSelectedBodyId(moonId);
+    audio.playLaunchBurst();
+    triggerEventToast(`🌙 Spawned ${newMoon.name} in orbit around ${parent.name}!`);
+  };
+
+  // Trigger Manual Cataclysmic Supernova / Shatter Event
+  const handleTriggerSupernova = (target: CelestialBodyData) => {
+    audio.playSupernovaBoom();
+    const expId = `exp_${Date.now()}_${Math.random()}`;
+    setExplosions((prev) => [
+      ...prev.slice(-8),
+      {
+        id: expId,
+        x: target.position.x,
+        y: target.position.y,
+        color: target.color,
+        radius: target.radius * 2.5,
+        type: 'supernova',
+      },
+    ]);
+
+    if (target.type === 'star' || target.type === 'hypergiant') {
+      // Collapse star into a spinning Pulsar remnant!
+      setBodies((prev) =>
+        prev.map((b) =>
+          b.id === target.id
+            ? {
+                ...b,
+                name: `${b.name} Pulsar Remnant`,
+                type: 'pulsar',
+                radius: 1.6,
+                color: '#00f0ff',
+                temperature: 1e6,
+                spinSpeed: 14.0,
+              }
+            : b
+        )
+      );
+      triggerEventToast(`💥 SUPERNOVA! ${target.name} collapsed into a Relativistic Pulsar!`);
+    } else {
+      setBodies((prev) =>
+        prev.map((b) => (b.id === target.id ? { ...b, isDestroyed: true } : b))
+      );
+      setSelectedBodyId(null);
+      triggerEventToast(`💥 Cataclysmic detonation shattered ${target.name}!`);
+    }
   };
 
   // Fixed Physics & Audio Tick (60 FPS)
   useEffect(() => {
     let animId: number;
     let lastTime = performance.now();
+    let frameCounter = 0;
 
     const tick = (now: number) => {
       const dt = Math.min((now - lastTime) / 1000.0, 0.05);
       lastTime = now;
 
-      if (!isPaused && bodies.length > 0) {
-        if (timeScale < 0) {
+      const currentBodies = bodiesRef.current;
+      const curTimeScale = timeScaleRef.current;
+
+      if (!isPausedRef.current && currentBodies.length > 0) {
+        if (curTimeScale < 0) {
           // Reverse Time Rewind
           if (historyBufferRef.current.length > 0) {
             const prevSnapshot = historyBufferRef.current.pop()!;
+            bodiesRef.current = prevSnapshot;
             setBodies(prevSnapshot);
           }
         } else {
-          // Record Snapshot for Rewind
-          historyBufferRef.current.push(
-            bodies.map((b) => ({
-              ...b,
-              position: { ...b.position },
-              velocity: { ...b.velocity },
-              trail: [...b.trail],
-            }))
-          );
-          if (historyBufferRef.current.length > 300) {
-            historyBufferRef.current.shift();
+          // Record Snapshot for Rewind every 2nd frame (~30Hz rewind buffer)
+          frameCounter++;
+          if (frameCounter % 2 === 0) {
+            historyBufferRef.current.push(structuredClone(currentBodies));
+            if (historyBufferRef.current.length > 240) {
+              historyBufferRef.current.shift();
+            }
           }
 
-          // Advance Physics Integration
-          const effectiveDt = dt * timeScale;
-          engine.stepVelocityVerlet(bodies, effectiveDt);
+          // Advance Physics Integration & Radiative Thermodynamics
+          const effectiveDt = dt * curTimeScale;
+          engine.stepVelocityVerlet(currentBodies, effectiveDt);
+          engine.updatePlanetaryTemperatures(currentBodies);
 
-          // Evaluate Collisions & Mergers
-          engine.resolveCollisions(bodies, () => {
+          // Evaluate Collisions & Mergers -> Trigger 3D Particle Shockwave!
+          engine.resolveCollisions(currentBodies, (primary, secondary) => {
             audio.playSupernovaBoom();
+            setExplosions((prev) => [
+              ...prev.slice(-8),
+              {
+                id: `col_${Date.now()}_${Math.random()}`,
+                x: primary.position.x,
+                y: primary.position.y,
+                color: secondary.color,
+                radius: primary.radius + secondary.radius,
+                type: 'collision',
+              },
+            ]);
+            triggerEventToast(
+              `💥 Cataclysmic Impact: ${secondary.name} collided & merged into ${primary.name}!`
+            );
           });
 
-          // Evaluate Roche Limit Tidal Disruptions
-          engine.evaluateRocheDisruptions(bodies, () => {
-            audio.playLaunchBurst();
+          // Evaluate Roche Limit Tidal Disruptions -> Trigger 3D Ring Formation!
+          engine.evaluateRocheDisruptions(currentBodies, (primary, moon) => {
+            audio.playSupernovaBoom();
+            setExplosions((prev) => [
+              ...prev.slice(-8),
+              {
+                id: `roche_${Date.now()}_${Math.random()}`,
+                x: primary.position.x,
+                y: primary.position.y,
+                color: moon.color,
+                radius: primary.radius * 2.0,
+                type: 'roche',
+              },
+            ]);
+            triggerEventToast(
+              `🪐 Roche Limit Crossed! ${moon.name} shattered into 3D Rings around ${primary.name}!`
+            );
           });
 
           // Update Spacetime Hum
-          const centerWarp = engine.calculateSpacetimeCurvature(0, 0, bodies);
+          const centerWarp = engine.calculateSpacetimeCurvature(0, 0, currentBodies);
           audio.updateSpacetimeHum(centerWarp);
 
-          // Evaluate Puzzle Mission (if in puzzles mode)
-          if (mode === 'puzzles') {
-            setPuzzleElapsed((prev) => {
-              const next = prev + effectiveDt;
-              const res = PUZZLE_MISSIONS[puzzleIndex].evaluate(bodies, next);
-              setPuzzleResult(res);
-              return next;
-            });
+          // Advance Elapsed Clock for Missions / Puzzles
+          if (modeRef.current === 'puzzles') {
+            const nextElapsed = puzzleElapsedRef.current + effectiveDt;
+            puzzleElapsedRef.current = nextElapsed;
+            setPuzzleElapsed(nextElapsed);
+            setPuzzleResult(PUZZLE_MISSIONS[puzzleIndexRef.current].evaluate(currentBodies, nextElapsed));
+          } else if (modeRef.current === 'missions') {
+            setMissionElapsed((prev) => prev + effectiveDt);
           }
 
           // Trigger state update
-          setBodies([...bodies]);
+          setBodies([...currentBodies]);
         }
       }
 
@@ -321,21 +715,190 @@ export const App: React.FC = () => {
 
     animId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animId);
-  }, [bodies, isPaused, timeScale, engine, audio, mode, puzzleIndex]);
+  }, [engine, audio]);
+
+  // Cleanup MediaRecorder on unmount
+  useEffect(() => {
+    return () => {
+      if (recordTimerRef.current) window.clearInterval(recordTimerRef.current);
+      if (recorderRef.current) {
+        try {
+          recorderRef.current.mediaRecorder.stop();
+        } catch {
+          // ignore
+        }
+        recorderRef.current.stopStream();
+      }
+    };
+  }, []);
 
   // Selected Body & Attractor Data
-  const selectedBody = bodies.find((b) => b.id === selectedBodyId) || null;
-  const dominantAttractor = bodies.length > 0 ? bodies[0] : null;
+  const activeBodies = bodies.filter((b) => !b.isDestroyed);
+  const selectedBody = activeBodies.find((b) => b.id === selectedBodyId) || null;
+  const dominantAttractor = activeBodies[0] || null;
 
   const conic =
     selectedBody && dominantAttractor && selectedBody.id !== dominantAttractor.id
       ? engine.calculateOsculatingElements(selectedBody, dominantAttractor)
       : null;
 
+  const habitability = useMemo(
+    () => (selectedBody ? engine.assessHabitability(selectedBody, bodies) : null),
+    [selectedBody, bodies, engine]
+  );
+
+  const currentRealMission = REAL_MISSIONS[missionIndex] || REAL_MISSIONS[0];
+  const missionEval = useMemo(
+    () => (mode === 'missions' ? currentRealMission.evaluate(bodies, missionElapsed) : null),
+    [mode, currentRealMission, bodies, missionElapsed]
+  );
+
+  const systemStats = useMemo(() => {
+    const totalMassNum = activeBodies.reduce((sum, b) => sum + b.mass, 0);
+    const dominant = activeBodies.reduce<CelestialBodyData | null>(
+      (best, b) => (!best || b.mass > best.mass ? b : best),
+      null
+    );
+    const title =
+      directorCaption.trim() ||
+      (mode === 'missions'
+        ? currentRealMission.title
+        : mode === 'labs'
+        ? GUIDED_LABS[labIndex]?.title || 'Guided Physics Lab'
+        : mode === 'puzzles'
+        ? PUZZLE_MISSIONS[puzzleIndex]?.title || 'Orbital Puzzle'
+        : mode === 'solar_system'
+        ? 'Solar System Simulation'
+        : 'Custom Gravity Sandbox');
+    return {
+      title,
+      bodyCount: activeBodies.length,
+      totalMass: `${totalMassNum.toLocaleString(undefined, { maximumFractionDigits: 1 })} M⊕`,
+      dominantName: dominant?.name || 'None',
+    };
+  }, [activeBodies, directorCaption, mode, currentRealMission, puzzleIndex]);
+
+  const triggerPngDownload = (dataUrl: string, filename: string) => {
+    const a = document.createElement('a');
+    a.href = dataUrl;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  };
+
+  // Share Universe & Snapshot Card Handler
+  const handleOpenShare = async () => {
+    const telemetrySummary = `${systemStats.title} • ${systemStats.bodyCount} Bodies • ${systemStats.totalMass}`;
+    const snap = canvasHandleRef.current?.captureCompositeDataUrl({
+      includeHud: !directorHideLabels,
+      caption: directorCaption,
+      telemetrySummary,
+      showWatermark: true,
+    });
+    setSnapshotDataUrl(snap || null);
+
+    const url = await buildShareableUniverseUrl({
+      v: 1,
+      mode,
+      bodies,
+      selectedBodyId,
+      timeScale,
+      showTrajectories,
+      showSpacetimeGrid,
+      showVelocityVectors,
+      missionIndex: mode === 'missions' ? missionIndex : undefined,
+      puzzleIndex: mode === 'puzzles' ? puzzleIndex : undefined,
+      labIndex: mode === 'labs' ? labIndex : undefined,
+      showHabitableZone,
+      caption: directorCaption.trim() || undefined,
+    });
+    setShareUrl(url);
+    setIsShareOpen(true);
+  };
+
+  // Director Mode Instant PNG Snapshot
+  const handleDirectorSnapPng = () => {
+    const dataUrl = canvasHandleRef.current?.captureCompositeDataUrl({
+      includeHud: !directorHideLabels,
+      caption: directorCaption,
+      showWatermark: true,
+    });
+    if (dataUrl) {
+      triggerPngDownload(dataUrl, `cosmoforge-${Date.now()}.png`);
+      triggerEventToast('📸 High-Res 3D Cosmic Snapshot saved!');
+    }
+  };
+
+  // Director Mode WebM Video Recorder
+  const handleToggleRecording = () => {
+    if (isRecording && recorderRef.current) {
+      try {
+        recorderRef.current.mediaRecorder.stop();
+      } catch {
+        // ignore
+      }
+      if (recordTimerRef.current) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      setIsRecording(false);
+      return;
+    }
+
+    if (typeof MediaRecorder === 'undefined') {
+      triggerEventToast('⚠️ Video recording is not supported in this browser.');
+      return;
+    }
+
+    const capture = canvasHandleRef.current?.startCompositeRecording(30, {
+      includeHud: !directorHideLabels,
+      caption: directorCaption,
+      showWatermark: true,
+    });
+    if (!capture) {
+      triggerEventToast('⚠️ Unable to initialize 3D video capture stream.');
+      return;
+    }
+
+    const mimeCandidates = [
+      'video/webm;codecs=vp9',
+      'video/webm;codecs=vp8',
+      'video/webm',
+    ];
+    const mimeType = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+    const chunks: BlobPart[] = [];
+
+    const mediaRecorder = mimeType
+      ? new MediaRecorder(capture.stream, { mimeType, videoBitsPerSecond: 6_000_000 })
+      : new MediaRecorder(capture.stream);
+
+    mediaRecorder.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+    };
+    mediaRecorder.onstop = () => {
+      capture.stop();
+      const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
+      const url = URL.createObjectURL(blob);
+      triggerPngDownload(url, `cosmoforge-clip-${Date.now()}.webm`);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      triggerEventToast('🎬 WebM Video Clip saved!');
+    };
+
+    recorderRef.current = { mediaRecorder, stopStream: capture.stop };
+    setRecordingSeconds(0);
+    setIsRecording(true);
+    mediaRecorder.start(250);
+    recordTimerRef.current = window.setInterval(() => {
+      setRecordingSeconds((s) => s + 1);
+    }, 1000);
+  };
+
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#02040a]">
-      {/* 1. Dual-Layer Canvas / WebGL Simulation Viewport */}
+    <div className="relative w-[100dvw] h-[100dvh] overflow-hidden bg-[#02040a]">
+      {/* 1. True 3D Three.js WebGL Simulation Viewport + Tactical HUD */}
       <SpacetimeCanvas
+        ref={canvasHandleRef}
         bodies={bodies}
         selectedBodyId={selectedBodyId}
         onSelectBody={setSelectedBodyId}
@@ -343,89 +906,202 @@ export const App: React.FC = () => {
         showTrajectories={showTrajectories}
         showSpacetimeGrid={showSpacetimeGrid}
         showVelocityVectors={showVelocityVectors}
-        isSlingshotActive={isSlingshotActive}
+        isSlingshotActive={isSlingshotActive && !isDirectorMode}
         onSlingshotLaunch={handleSlingshotLaunch}
+        explosions={explosions}
+        autoOrbit={isDirectorMode && autoOrbit}
+        hideBottomDock={isDirectorMode || (isMobile && Boolean(selectedBody))}
+        hideHudLabels={isDirectorMode && directorHideLabels}
+        showHabitableZone={showHabitableZone}
+        showRocheOverlay={mode === 'labs' && labIndex === 2}
       />
 
-      {/* 2. Top Header Navigation & Controls */}
-      <TopHeader
-        mode={mode}
-        onModeChange={handleModeChange}
-        isPaused={isPaused}
-        onTogglePause={() => setIsPaused((prev) => !prev)}
-        timeScale={timeScale}
-        onTimeScaleChange={setTimeScale}
-        showTrajectories={showTrajectories}
-        onToggleTrajectories={() => setShowTrajectories((prev) => !prev)}
-        showSpacetimeGrid={showSpacetimeGrid}
-        onToggleSpacetimeGrid={() => setShowSpacetimeGrid((prev) => !prev)}
-        showVelocityVectors={showVelocityVectors}
-        onToggleVelocityVectors={() => setShowVelocityVectors((prev) => !prev)}
-        isMuted={isMuted}
-        onToggleMute={() => {
-          setIsMuted((prev) => {
-            const next = !prev;
-            audio.setMuted(next);
-            return next;
-          });
-        }}
-        onResetToBarycenter={() => {
-          // Compute center of mass
-          let totalM = 0;
-          let cmX = 0;
-          let cmY = 0;
-          for (const b of bodies) {
-            if (b.isDestroyed) continue;
-            totalM += b.mass;
-            cmX += b.position.x * b.mass;
-            cmY += b.position.y * b.mass;
-          }
-          if (totalM > 0) {
-            cmX /= totalM;
-            cmY /= totalM;
-          }
-        }}
-      />
+      {/* Live Cosmic Event Toast Notification */}
+      {eventToast && !isDirectorMode && (
+        <div className="absolute top-[6.25rem] lg:top-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/92 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)] backdrop-blur-md">
+          <Sparkles className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+          <span className="truncate">{eventToast}</span>
+        </div>
+      )}
 
-      {/* 3. Left Celestial Drawer with Tactile 3D Icons */}
-      <CelestialDrawer
-        selectedPreset={selectedPreset}
-        onSelectPreset={(type) => {
-          setSelectedPreset(type);
-          setIsSlingshotActive(true);
-        }}
-        isSlingshotActive={isSlingshotActive}
-        onToggleSlingshot={() => setIsSlingshotActive((prev) => !prev)}
-        onClearUniverse={() => setBodies([])}
-      />
+      {/* 2. Standard Workbench Chrome (Hidden cleanly in Director Mode) */}
+      {!isDirectorMode && (
+        <>
+          <TopHeader
+            mode={mode}
+            onModeChange={handleModeChange}
+            isPaused={isPaused}
+            onTogglePause={() => setIsPaused((prev) => !prev)}
+            timeScale={timeScale}
+            onTimeScaleChange={setTimeScale}
+            showTrajectories={showTrajectories}
+            onToggleTrajectories={() => setShowTrajectories((prev) => !prev)}
+            showSpacetimeGrid={showSpacetimeGrid}
+            onToggleSpacetimeGrid={() => setShowSpacetimeGrid((prev) => !prev)}
+            showVelocityVectors={showVelocityVectors}
+            onToggleVelocityVectors={() => setShowVelocityVectors((prev) => !prev)}
+            showHabitableZone={showHabitableZone}
+            onToggleHabitableZone={() => setShowHabitableZone((prev) => !prev)}
+            isMuted={isMuted}
+            onToggleMute={() => {
+              setIsMuted((prev) => {
+                const next = !prev;
+                audio.setMuted(next);
+                return next;
+              });
+            }}
+            onResetToBarycenter={() => {
+              setSelectedBodyId(dominantAttractor?.id ?? null);
+              canvasHandleRef.current?.applyCameraPreset('cinema');
+            }}
+            isDirectorMode={isDirectorMode}
+            onToggleDirectorMode={() => {
+              setIsDrawerOpen(false);
+              setIsDirectorMode(true);
+            }}
+            onOpenShare={handleOpenShare}
+            isDrawerOpen={isDrawerOpen}
+            onToggleDrawer={() => setIsDrawerOpen((prev) => !prev)}
+          />
 
-      {/* 4. Right Orbital Telemetry Inspector */}
-      <TelemetryInspector
-        selectedBody={selectedBody}
-        dominantAttractor={dominantAttractor}
-        conic={conic}
-        onClose={() => setSelectedBodyId(null)}
-      />
+          <CelestialDrawer
+            selectedPreset={selectedPreset}
+            onSelectPreset={(type) => {
+              setSelectedPreset(type);
+              setIsSlingshotActive(true);
+            }}
+            isSlingshotActive={isSlingshotActive}
+            onToggleSlingshot={() => setIsSlingshotActive((prev) => !prev)}
+            onClearUniverse={() => setBodies([])}
+            isOpen={isDrawerOpen}
+            onClose={() => setIsDrawerOpen(false)}
+          />
 
-      {/* 5. Orbital Puzzles Overlay (when in Puzzles Mode) */}
-      {mode === 'puzzles' && (
-        <PuzzleOverlay
-          activeMissionIndex={puzzleIndex}
-          onSelectMissionIndex={(idx) => {
-            setPuzzleIndex(idx);
-            setPuzzleElapsed(0);
-          }}
-          onLoadMissionBodies={(newBodies) => {
-            setBodies(newBodies);
-            setPuzzleElapsed(0);
-          }}
-          evalResult={puzzleResult}
-          onResetMission={() => {
-            setPuzzleElapsed(0);
-            setBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
+          <TelemetryInspector
+            selectedBody={selectedBody}
+            dominantAttractor={dominantAttractor}
+            conic={conic}
+            habitability={habitability}
+            gravitationalConstant={engine.G}
+            onClose={() => setSelectedBodyId(null)}
+            onDeltaVBurn={handleDeltaVBurn}
+            onCircularize={handleCircularize}
+            onSpawnMoon={handleSpawnMoon}
+            onTriggerSupernova={handleTriggerSupernova}
+          />
+
+          {mode === 'labs' && (
+            <GuidedLabsOverlay
+              activeLabIndex={labIndex}
+              onSelectLabIndex={(idx) => {
+                const lab = GUIDED_LABS[idx];
+                const nextBodies = lab.setup();
+                setLabIndex(idx);
+                setBodies(nextBodies);
+                setSelectedBodyId(!isMobile ? (nextBodies[1]?.id ?? null) : null);
+                setShowHabitableZone(idx !== 2);
+                setIsPaused(false);
+              }}
+              bodies={bodies}
+              engine={engine}
+              onUpdateBodies={(updater) => setBodies(updater)}
+              onResetLab={() => {
+                const lab = GUIDED_LABS[labIndex];
+                const nextBodies = lab.setup();
+                setBodies(nextBodies);
+                setSelectedBodyId(!isMobile ? (nextBodies[1]?.id ?? null) : null);
+                setIsPaused(false);
+              }}
+            />
+          )}
+
+          {mode === 'missions' && missionEval && (
+            <RealMissionsOverlay
+              activeMissionIndex={missionIndex}
+              onSelectMissionIndex={(idx) => {
+                const mission = REAL_MISSIONS[idx];
+                const nextBodies = mission.setup();
+                setMissionIndex(idx);
+                setMissionElapsed(0);
+                setBodies(nextBodies);
+                setSelectedBodyId(!isMobile ? (nextBodies[2]?.id ?? null) : null);
+                setDirectorCaption(mission.defaultCaption);
+                setTimeScale(mission.recommendedTimeScale);
+                setIsPaused(false);
+              }}
+              evaluation={missionEval}
+              onExecuteBurn={handleAdjustVelocity}
+              onFocusBody={(bodyId) => {
+                setSelectedBodyId(bodyId);
+              }}
+              onResetMission={() => {
+                const mission = REAL_MISSIONS[missionIndex];
+                const nextBodies = mission.setup();
+                setMissionElapsed(0);
+                setBodies(nextBodies);
+                setSelectedBodyId(!isMobile ? (nextBodies[2]?.id ?? null) : null);
+                setIsPaused(false);
+              }}
+            />
+          )}
+
+          {mode === 'puzzles' && (
+            <PuzzleOverlay
+              activeMissionIndex={puzzleIndex}
+              onSelectMissionIndex={(idx) => {
+                setPuzzleIndex(idx);
+                setPuzzleElapsed(0);
+              }}
+              onLoadMissionBodies={(newBodies) => {
+                setBodies(newBodies);
+                setPuzzleElapsed(0);
+              }}
+              evalResult={puzzleResult}
+              onResetMission={() => {
+                setPuzzleElapsed(0);
+                setBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
+              }}
+            />
+          )}
+        </>
+      )}
+
+      {/* 3. Director Mode Floating Cinematography Dock */}
+      {isDirectorMode && (
+        <DirectorDock
+          isRecording={isRecording}
+          recordingSeconds={recordingSeconds}
+          autoOrbit={autoOrbit}
+          onToggleAutoOrbit={() => setAutoOrbit((p) => !p)}
+          hideHudLabels={directorHideLabels}
+          onToggleHudLabels={() => setDirectorHideLabels((p) => !p)}
+          isPaused={isPaused}
+          onTogglePause={() => setIsPaused((p) => !p)}
+          caption={directorCaption}
+          onCaptionChange={setDirectorCaption}
+          onSnapPng={handleDirectorSnapPng}
+          onToggleRecording={handleToggleRecording}
+          onExitDirector={() => {
+            if (isRecording) handleToggleRecording();
+            setIsDirectorMode(false);
           }}
         />
       )}
+
+      {/* 4. Native Modal Share Dialog & Cosmic Snapshot Card */}
+      <ShareDialog
+        isOpen={isShareOpen}
+        onClose={() => setIsShareOpen(false)}
+        shareUrl={shareUrl}
+        snapshotDataUrl={snapshotDataUrl}
+        systemStats={systemStats}
+        onDownloadSnapshot={() => {
+          if (snapshotDataUrl) {
+            triggerPngDownload(snapshotDataUrl, `cosmoforge-card-${Date.now()}.png`);
+            triggerEventToast('🖼️ Cosmic Snapshot Card downloaded!');
+          }
+        }}
+      />
     </div>
   );
 };

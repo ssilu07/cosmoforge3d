@@ -5,6 +5,7 @@
 export type BodyType =
   | 'asteroid'
   | 'moon'
+  | 'spacecraft'
   | 'terrestrial'
   | 'gas_giant'
   | 'star'
@@ -32,6 +33,8 @@ export interface CelestialBodyData {
   spinAngle: number; // Radians
   spinSpeed: number; // Radians per sec
   isDestroyed: boolean;
+  deltaVUsed?: number; // Cumulative Δv spent (km/s)
+  deltaVBudget?: number; // Optional Δv fuel budget (km/s)
   rings?: {
     innerRadius: number;
     outerRadius: number;
@@ -39,7 +42,20 @@ export interface CelestialBodyData {
   };
 }
 
-export type WorkbenchMode = 'sandbox' | 'solar_system' | 'puzzles';
+export type WorkbenchMode = 'sandbox' | 'solar_system' | 'labs' | 'missions' | 'puzzles';
+
+export type DeltaVDirection = 'prograde' | 'retrograde' | 'radial_out' | 'radial_in';
+
+export interface HabitabilityAssessment {
+  score: number;
+  status: 'Habitable' | 'Too Hot' | 'Frozen' | 'No Surface' | 'Exotic' | 'Spacecraft';
+  label: string;
+  tempKelvin: number;
+  tempCelsius: number;
+  hzInner: number | null;
+  hzOuter: number | null;
+  distanceToStar: number | null;
+}
 
 export interface ConicOrbitElements {
   semiMajorAxis: number;
@@ -63,4 +79,54 @@ export interface PuzzleMission {
     progress: number;
     feedback: string;
   };
+}
+
+export interface RealMissionMetric {
+  label: string;
+  value: string;
+  highlight?: 'cyan' | 'emerald' | 'amber' | 'rose';
+}
+
+export interface RealMissionEvaluation {
+  phase: string;
+  statusMessage: string;
+  craftId: string;
+  targetBodyId: string;
+  metrics: RealMissionMetric[];
+  recommendedBurn?: {
+    label: string;
+    factor: number;
+    hint: string;
+    relativeToBodyId?: string;
+  };
+}
+
+export interface RealMissionDefinition {
+  id: string;
+  title: string;
+  agency: string;
+  year: number;
+  subtitle: string;
+  description: string;
+  scienceNote: string;
+  defaultCaption: string;
+  recommendedTimeScale: number;
+  setup: () => CelestialBodyData[];
+  evaluate: (bodies: CelestialBodyData[], elapsed: number) => RealMissionEvaluation;
+}
+
+export interface SharedUniverseState {
+  v: 1;
+  mode: WorkbenchMode;
+  bodies: CelestialBodyData[];
+  selectedBodyId: string | null;
+  timeScale: number;
+  showTrajectories: boolean;
+  showSpacetimeGrid: boolean;
+  showVelocityVectors: boolean;
+  missionIndex?: number;
+  puzzleIndex?: number;
+  labIndex?: number;
+  showHabitableZone?: boolean;
+  caption?: string;
 }

@@ -5,7 +5,7 @@
 
 import React, { useState } from 'react';
 import { CelestialBodyData, PuzzleMission } from '../types';
-import { Award, CheckCircle2, ChevronRight, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
+import { Award, CheckCircle2, ChevronDown, ChevronUp, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 interface PuzzleOverlayProps {
@@ -415,6 +415,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
   onResetMission,
 }) => {
   const mission = PUZZLE_MISSIONS[activeMissionIndex];
+  const [isCollapsed, setIsCollapsed] = useState(false);
 
   const handleSelect = (idx: number) => {
     onSelectMissionIndex(idx);
@@ -434,18 +435,23 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
   }, [evalResult.status]);
 
   return (
-    <div className="absolute top-20 left-1/2 -translate-x-1/2 z-20 w-[480px] bg-slate-950/85 backdrop-blur-md border border-slate-800/80 rounded-2xl p-4 shadow-2xl space-y-3">
+    <div
+      className="absolute top-[6.25rem] lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[480px] max-h-[44dvh] lg:max-h-[75dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
       {/* Level Selector Tabs */}
-      <div className="flex items-center justify-between pb-2 border-b border-slate-800">
-        <div className="flex items-center gap-1.5 overflow-x-auto py-1">
+      <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
+        <div className="flex flex-wrap items-center gap-1 py-0.5 min-w-0">
           {PUZZLE_MISSIONS.map((m, idx) => (
             <button
               key={m.id}
+              type="button"
               onClick={() => handleSelect(idx)}
-              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
+              className={`min-h-[30px] px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
                 activeMissionIndex === idx
                   ? 'bg-fuchsia-600 text-white shadow-md shadow-fuchsia-600/30'
-                  : 'bg-slate-900/60 text-slate-400 hover:text-slate-200'
+                  : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
               }`}
             >
               L{idx + 1}
@@ -453,86 +459,118 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
           ))}
         </div>
 
-        <button
-          onClick={onResetMission}
-          className="p-1 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
-          title="Restart Mission"
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
-      </div>
-
-      {/* Mission Objective & Title */}
-      <div>
-        <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-          <Trophy className="w-4 h-4 text-amber-400" />
-          {mission.title}
-        </h3>
-        <p className="text-xs text-slate-300 mt-1">{mission.description}</p>
-        <p className="text-[11px] text-fuchsia-400 font-mono mt-1">
-          Target: {mission.targetObjective}
-        </p>
-      </div>
-
-      {/* Real-Time Mission Status & Progress */}
-      <div className="bg-slate-900/60 p-3 rounded-xl border border-slate-800/60 space-y-2">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs font-mono">
-            {evalResult.status === 'victory' ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            ) : evalResult.status === 'defeat' ? (
-              <XCircle className="w-4 h-4 text-rose-400" />
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onResetMission}
+            aria-label="Restart Mission"
+            className="min-w-[32px] min-h-[32px] flex items-center justify-center p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+            title="Restart Mission"
+          >
+            <RotateCcw className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsCollapsed((c) => !c)}
+            aria-expanded={!isCollapsed}
+            aria-label={isCollapsed ? 'Expand puzzle panel' : 'Collapse puzzle panel'}
+            className="min-w-[32px] min-h-[32px] flex items-center justify-center p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
+            title={isCollapsed ? 'Expand Puzzle' : 'Collapse to View 3D'}
+          >
+            {isCollapsed ? (
+              <ChevronDown className="w-4 h-4" aria-hidden="true" />
             ) : (
-              <Award className="w-4 h-4 text-cyan-400 animate-pulse" />
+              <ChevronUp className="w-4 h-4" aria-hidden="true" />
             )}
-            <span
-              className={
-                evalResult.status === 'victory'
-                  ? 'text-emerald-400 font-bold'
-                  : evalResult.status === 'defeat'
-                  ? 'text-rose-400 font-bold'
-                  : 'text-slate-300'
-              }
-            >
-              {evalResult.status === 'victory'
-                ? 'MISSION ACCOMPLISHED!'
-                : evalResult.status === 'defeat'
-                ? 'MISSION FAILED'
-                : 'MISSION IN PROGRESS'}
-            </span>
-          </div>
-
-          {/* Star Rating Display */}
-          <div className="flex items-center gap-0.5">
-            {[1, 2, 3].map((star) => (
-              <Star
-                key={star}
-                className={`w-4 h-4 ${
-                  star <= evalResult.stars
-                    ? 'text-amber-400 fill-amber-400 drop-shadow-[0_0_6px_rgba(245,158,11,0.6)]'
-                    : 'text-slate-700'
-                }`}
-              />
-            ))}
-          </div>
+          </button>
         </div>
-
-        {/* Progress Bar */}
-        <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
-          <div
-            className={`h-full transition-all duration-300 ${
-              evalResult.status === 'victory'
-                ? 'bg-emerald-400'
-                : evalResult.status === 'defeat'
-                ? 'bg-rose-500'
-                : 'bg-gradient-to-r from-pulsar to-fuchsia-500'
-            }`}
-            style={{ width: `${evalResult.progress * 100}%` }}
-          />
-        </div>
-
-        <p className="text-xs text-slate-300 font-mono">{evalResult.feedback}</p>
       </div>
+
+      {isCollapsed ? (
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-bold text-slate-100 flex items-center gap-1.5 truncate">
+            <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">{mission.title}</span>
+          </span>
+          <span className="text-[11px] font-mono text-fuchsia-300 shrink-0">
+            {(evalResult.progress * 100).toFixed(0)}%
+          </span>
+        </div>
+      ) : (
+        <>
+          {/* Mission Objective & Title */}
+          <div>
+            <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
+              <Trophy className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+              <span>{mission.title}</span>
+            </h3>
+            <p className="text-xs text-slate-300 mt-1">{mission.description}</p>
+            <p className="text-[11px] text-fuchsia-400 font-mono mt-1">
+              Target: {mission.targetObjective}
+            </p>
+          </div>
+
+          {/* Real-Time Mission Status & Progress */}
+          <div className="bg-slate-900/60 p-2.5 sm:p-3 rounded-xl border border-slate-800/60 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-mono min-w-0">
+                {evalResult.status === 'victory' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+                ) : evalResult.status === 'defeat' ? (
+                  <XCircle className="w-4 h-4 text-rose-400 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Award className="w-4 h-4 text-cyan-400 animate-pulse shrink-0" aria-hidden="true" />
+                )}
+                <span
+                  className={
+                    evalResult.status === 'victory'
+                      ? 'text-emerald-400 font-bold'
+                      : evalResult.status === 'defeat'
+                      ? 'text-rose-400 font-bold'
+                      : 'text-slate-300'
+                  }
+                >
+                  {evalResult.status === 'victory'
+                    ? 'MISSION ACCOMPLISHED!'
+                    : evalResult.status === 'defeat'
+                    ? 'MISSION FAILED'
+                    : 'MISSION IN PROGRESS'}
+                </span>
+              </div>
+
+              {/* Star Rating Display */}
+              <div className="flex items-center gap-0.5 shrink-0">
+                {[1, 2, 3].map((star) => (
+                  <Star
+                    key={star}
+                    className={`w-4 h-4 ${
+                      star <= evalResult.stars
+                        ? 'text-amber-400 fill-amber-400 drop-shadow-[0_0_6px_rgba(245,158,11,0.6)]'
+                        : 'text-slate-700'
+                    }`}
+                  />
+                ))}
+              </div>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="w-full bg-slate-800 h-1.5 rounded-full overflow-hidden">
+              <div
+                className={`h-full transition-all duration-300 ${
+                  evalResult.status === 'victory'
+                    ? 'bg-emerald-400'
+                    : evalResult.status === 'defeat'
+                    ? 'bg-rose-500'
+                    : 'bg-gradient-to-r from-pulsar to-fuchsia-500'
+                }`}
+                style={{ width: `${evalResult.progress * 100}%` }}
+              />
+            </div>
+
+            <p className="text-xs text-slate-300 font-mono">{evalResult.feedback}</p>
+          </div>
+        </>
+      )}
     </div>
   );
 };
