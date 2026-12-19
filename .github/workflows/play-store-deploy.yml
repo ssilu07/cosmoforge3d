@@ -86,8 +86,17 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Setup Android SDK licenses
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "Using Android SDK at: $SDK_ROOT"
+          SDK_MANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$SDK_MANAGER" ]; then
+            echo "Using sdkmanager: $SDK_MANAGER"
+            yes | "$SDK_MANAGER" --licenses > /dev/null || true
+          else
+            echo "No sdkmanager found; relying on preinstalled SDK"
+          fi
 
       - name: Install npm dependencies
         run: npm ci
