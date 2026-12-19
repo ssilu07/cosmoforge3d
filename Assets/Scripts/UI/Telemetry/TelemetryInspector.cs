@@ -31,6 +31,21 @@ namespace CosmoForge.UI.Telemetry
 
         private readonly ITrajectoryPredictor _predictor = new KeplerianPredictor();
 
+        public void BindTextFields(
+            Text bodyName, Text bodyType, Text mass, Text radius,
+            Text velocity, Text period, Text eccentricity, Text semiMajorAxis, Text surfaceTemp)
+        {
+            bodyNameText = bodyName;
+            bodyTypeText = bodyType;
+            massText = mass;
+            radiusText = radius;
+            velocityText = velocity;
+            periodText = period;
+            eccentricityText = eccentricity;
+            semiMajorAxisText = semiMajorAxis;
+            surfaceTempText = surfaceTemp;
+        }
+
         public void DisplayTelemetry(CelestialBodyState selectedBody, CelestialBodyState dominantAttractor, double G)
         {
             if (selectedBody == null)

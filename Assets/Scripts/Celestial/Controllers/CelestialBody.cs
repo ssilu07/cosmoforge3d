@@ -65,7 +65,114 @@ namespace CosmoForge.Celestial.Controllers
         {
             state = bodyState;
             name = bodyState.Name;
+            EnsureVisualMaterial();
+            EnsureTrailRenderer();
             SyncTransform();
+        }
+
+        private void EnsureVisualMaterial()
+        {
+            if (meshRenderer == null) meshRenderer = GetComponent<MeshRenderer>();
+            if (meshRenderer == null) return;
+
+            if (bodyMaterial != null)
+            {
+                meshRenderer.material = bodyMaterial;
+                return;
+            }
+
+            BodyType type = state != null ? state.Type : BodyType.Terrestrial;
+            string bodyName = state != null && !string.IsNullOrEmpty(state.Name) ? state.Name : string.Empty;
+
+            Shader shader = null;
+            if (type == BodyType.Terrestrial)
+            {
+                shader = Shader.Find("CosmoForge/AtmosphericScattering");
+            }
+            else if (type == BodyType.GasGiant)
+            {
+                shader = Shader.Find("CosmoForge/GasGiantBands");
+            }
+            else if (type == BodyType.Star || type == BodyType.Pulsar || type == BodyType.BlackHole)
+            {
+                shader = Shader.Find("Universal Render Pipeline/Unlit");
+            }
+
+            if (shader == null) shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) shader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (shader == null) return;
+
+            Material mat = new Material(shader);
+            Color baseCol = ResolveBodyColor(type, bodyName);
+            Color rimCol = ResolveAtmosphereColor(type, bodyName);
+            atmosphereColor = rimCol;
+
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", baseCol);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
+            if (mat.HasProperty("_AtmosphereColor")) mat.SetColor("_AtmosphereColor", rimCol);
+
+            if (type == BodyType.GasGiant)
+            {
+                if (mat.HasProperty("_BandColorA")) mat.SetColor("_BandColorA", baseCol);
+                if (mat.HasProperty("_BandColorB")) mat.SetColor("_BandColorB", baseCol * 0.7f);
+            }
+
+            meshRenderer.material = mat;
+        }
+
+        private void EnsureTrailRenderer()
+        {
+            if (state == null || state.Type == BodyType.Star || state.Type == BodyType.BlackHole) return;
+
+            if (trailRenderer == null) trailRenderer = GetComponent<TrailRenderer>();
+            if (trailRenderer == null) trailRenderer = gameObject.AddComponent<TrailRenderer>();
+
+            trailRenderer.time = 8.0f;
+            trailRenderer.startWidth = Mathf.Max(0.15f, (float)state.Radius * 0.35f);
+            trailRenderer.endWidth = 0.02f;
+            trailRenderer.minVertexDistance = 0.5f;
+
+            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit");
+            if (unlit != null)
+            {
+                Material trailMat = new Material(unlit);
+                Color trailCol = ResolveBodyColor(state.Type, state.Name);
+                trailCol.a = 0.65f;
+                if (trailMat.HasProperty("_BaseColor")) trailMat.SetColor("_BaseColor", trailCol);
+                if (trailMat.HasProperty("_Color")) trailMat.SetColor("_Color", trailCol);
+                trailRenderer.material = trailMat;
+            }
+        }
+
+        private static Color ResolveBodyColor(BodyType type, string bodyName)
+        {
+            if (bodyName == "Sun") return new Color(1.0f, 0.85f, 0.35f, 1.0f);
+            if (bodyName == "Mercury") return new Color(0.62f, 0.60f, 0.58f, 1.0f);
+            if (bodyName == "Venus") return new Color(0.92f, 0.78f, 0.48f, 1.0f);
+            if (bodyName == "Earth") return new Color(0.18f, 0.48f, 0.88f, 1.0f);
+            if (bodyName == "Moon") return new Color(0.78f, 0.80f, 0.84f, 1.0f);
+            if (bodyName == "Mars") return new Color(0.84f, 0.38f, 0.22f, 1.0f);
+            if (bodyName == "Jupiter") return new Color(0.86f, 0.66f, 0.46f, 1.0f);
+            if (bodyName == "Saturn") return new Color(0.90f, 0.80f, 0.54f, 1.0f);
+
+            switch (type)
+            {
+                case BodyType.Star: return new Color(1.0f, 0.86f, 0.42f, 1.0f);
+                case BodyType.GasGiant: return new Color(0.85f, 0.65f, 0.45f, 1.0f);
+                case BodyType.Moon: return new Color(0.75f, 0.77f, 0.82f, 1.0f);
+                case BodyType.AsteroidProbe: return new Color(0.65f, 0.68f, 0.72f, 1.0f);
+                case BodyType.Pulsar: return new Color(0.0f, 0.94f, 1.0f, 1.0f);
+                case BodyType.BlackHole: return new Color(0.02f, 0.02f, 0.04f, 1.0f);
+                default: return new Color(0.25f, 0.55f, 0.90f, 1.0f);
+            }
+        }
+
+        private static Color ResolveAtmosphereColor(BodyType type, string bodyName)
+        {
+            if (bodyName == "Mars") return new Color(0.95f, 0.50f, 0.30f, 0.7f);
+            if (bodyName == "Venus") return new Color(1.0f, 0.85f, 0.50f, 0.8f);
+            if (type == BodyType.Moon || type == BodyType.AsteroidProbe) return new Color(0.5f, 0.5f, 0.55f, 0.2f);
+            return new Color(0.35f, 0.75f, 1.0f, 0.85f);
         }
 
         public void SyncTransform()

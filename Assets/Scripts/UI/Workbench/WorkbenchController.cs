@@ -97,7 +97,7 @@ namespace CosmoForge.UI.Workbench
             // Moon
             double rMoon = 3.0;
             double vMoon = Math.Sqrt(G * earth.Mass / rMoon);
-            bodies.Add(new CelestialBodyState(5, "Moon", BodyType.Moon, 0.0123, 0.4, earth.Position + new Vector3d(rMoon, 0, 0), earth.Velocity + new Vector3d(0, vMoon, 0)) { SurfaceTemperature = 250.0 });
+            bodies.Add(new CelestialBodyState(5, "Moon", BodyType.Moon, 0.0123, 0.4, earth.Position + new Vector3d(rMoon, 0, 0), earth.Velocity + new Vector3d(0, 0, vMoon)) { SurfaceTemperature = 250.0 });
             // Mars
             AddOrbitingPlanet(bodies, 6, "Mars", BodyType.Terrestrial, 0.107, 1.0, 115.0, G, mSun, 210.0);
             // Jupiter
@@ -109,7 +109,7 @@ namespace CosmoForge.UI.Workbench
         private CelestialBodyState AddOrbitingPlanet(List<CelestialBodyState> bodies, int id, string name, BodyType type, double mass, double radius, double dist, double G, double mSun, double temp)
         {
             double vCirc = Math.Sqrt(G * mSun / dist);
-            var planet = new CelestialBodyState(id, name, type, mass, radius, new Vector3d(dist, 0.0, 0.0), new Vector3d(0.0, vCirc, 0.0))
+            var planet = new CelestialBodyState(id, name, type, mass, radius, new Vector3d(dist, 0.0, 0.0), new Vector3d(0.0, 0.0, vCirc))
             {
                 SurfaceTemperature = temp,
                 CoreFuel = 0.0

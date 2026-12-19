@@ -5,16 +5,21 @@
 
 namespace CosmoForge.Editor
 {
+    using System.Collections.Generic;
+    using System.IO;
     using UnityEditor;
     using UnityEditor.SceneManagement;
     using UnityEngine;
     using UnityEngine.UI;
+    using UnityEngine.EventSystems;
+    using UnityEngine.InputSystem.UI;
     using UnityEngine.Rendering.Universal;
     using CosmoForge.Core;
     using CosmoForge.Core.Performance;
     using CosmoForge.Physics.Trajectory;
     using CosmoForge.Physics.Grid;
     using CosmoForge.Puzzles.Core;
+    using CosmoForge.UI;
     using CosmoForge.UI.Workbench;
     using CosmoForge.UI.Input;
     using CosmoForge.UI.Telemetry;
@@ -41,11 +46,13 @@ namespace CosmoForge.Editor
             camGo.tag = "MainCamera";
             var cam = camGo.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.01f, 0.02f, 0.04f, 1f); // Deep Interstellar Void
+            cam.backgroundColor = new Color(0.01f, 0.02f, 0.05f, 1f); // Deep Interstellar Void
+            cam.nearClipPlane = 0.3f;
+            cam.farClipPlane = 10000f;
             camGo.AddComponent<UniversalAdditionalCameraData>();
             camGo.AddComponent<AudioListener>();
-            camGo.transform.position = new Vector3(0f, 120f, 0f);
-            camGo.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            camGo.transform.position = new Vector3(0f, 195f, -104f);
+            camGo.transform.rotation = Quaternion.Euler(62f, 0f, 0f);
 
             var floatingOrigin = camGo.AddComponent<FloatingOrigin>();
             var touchHandler = camGo.AddComponent<TouchGestureHandler>();
@@ -77,6 +84,13 @@ namespace CosmoForge.Editor
             slingLine.startWidth = 0.4f;
             slingLine.endWidth = 0.05f;
             slingLine.enabled = false;
+            Shader unlitShader = Shader.Find("Universal Render Pipeline/Unlit");
+            if (unlitShader != null)
+            {
+                var slingMat = new Material(unlitShader);
+                slingMat.color = new Color(1f, 0.85f, 0.2f, 0.95f);
+                slingLine.material = slingMat;
+            }
             var slingshot = slingGo.AddComponent<SlingshotController>();
             SetPrivateField(slingshot, "aimLine", slingLine);
 
@@ -101,11 +115,19 @@ namespace CosmoForge.Editor
             mainPs.startSpeed = 15f;
             var celebration = confettiGo.AddComponent<ConfettiCelebration>();
 
-            // 9. UI Canvas & HUD
+            // 9. UI Canvas, EventSystem & HUD
+            var eventSystemGo = new GameObject("EventSystem");
+            eventSystemGo.AddComponent<EventSystem>();
+            eventSystemGo.AddComponent<InputSystemUIInputModule>();
+
             var canvasGo = new GameObject("CosmicHUD_Canvas");
             var canvas = canvasGo.AddComponent<Canvas>();
             canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            canvasGo.AddComponent<CanvasScaler>();
+            var scaler = canvasGo.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1080f, 1920f);
+            scaler.screenMatchMode = CanvasScaler.ScreenMatchMode.MatchWidthOrHeight;
+            scaler.matchWidthOrHeight = 0.5f;
             canvasGo.AddComponent<GraphicRaycaster>();
 
             // Telemetry Inspector Panel
@@ -124,9 +146,23 @@ namespace CosmoForge.Editor
             var workbenchGo = new GameObject("WorkbenchController");
             var workbench = workbenchGo.AddComponent<WorkbenchController>();
 
-            // 10. Master App Coordinator
+            // Master App Coordinator
             var appGo = new GameObject("CosmoForge_App");
             var app = appGo.AddComponent<CosmoForgeApp>();
+
+            // Runtime HUD Builder & Shader Preservation
+            var hud = canvasGo.AddComponent<CosmoForgeHUD>();
+            SetPrivateField(hud, "app", app);
+            SetPrivateField(hud, "workbench", workbench);
+            SetPrivateField(hud, "touchHandler", touchHandler);
+            SetPrivateField(hud, "slingshot", slingshot);
+            SetPrivateField(hud, "telemetryInspector", telemetryInspector);
+            SetPrivateField(hud, "puzzleEngine", puzzleEngine);
+            SetPrivateField(hud, "preservedMaterials", CreateAndSavePreservedMaterials());
+
+            SetPrivateField(touchHandler, "app", app);
+            SetPrivateField(touchHandler, "workbench", workbench);
+            SetPrivateField(touchHandler, "slingshot", slingshot);
 
             SetPrivateField(app, "floatingOrigin", floatingOrigin);
             SetPrivateField(app, "spacetimeGrid", gridVisualizer);
@@ -144,15 +180,49 @@ namespace CosmoForge.Editor
             EditorSceneManager.SaveScene(scene, scenePath);
             Debug.Log($"[CosmoForge] Successfully built and saved production scene to {scenePath}");
 
-            // Register in Build Settings
-            var originalScenes = EditorBuildSettings.scenes;
-            var newScenes = new EditorBuildSettingsScene[originalScenes.Length + 1];
-            newScenes[0] = new EditorBuildSettingsScene(scenePath, true);
-            for (int i = 0; i < originalScenes.Length; i++)
+            // Register in Build Settings without duplicating
+            var sceneList = new List<EditorBuildSettingsScene> { new EditorBuildSettingsScene(scenePath, true) };
+            foreach (var s in EditorBuildSettings.scenes)
             {
-                newScenes[i + 1] = originalScenes[i];
+                if (!string.Equals(s.path, scenePath, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    sceneList.Add(s);
+                }
             }
-            EditorBuildSettings.scenes = newScenes;
+            EditorBuildSettings.scenes = sceneList.ToArray();
+        }
+
+        private static Material[] CreateAndSavePreservedMaterials()
+        {
+            const string matDir = "Assets/Materials";
+            if (!Directory.Exists(matDir)) Directory.CreateDirectory(matDir);
+
+            string[] shaderNames =
+            {
+                "Universal Render Pipeline/Unlit",
+                "Universal Render Pipeline/Lit",
+                "CosmoForge/AtmosphericScattering",
+                "CosmoForge/GasGiantBands",
+                "CosmoForge/SpacetimeCurvatureGrid"
+            };
+
+            var mats = new List<Material>();
+            foreach (string sName in shaderNames)
+            {
+                Shader s = Shader.Find(sName);
+                if (s == null) continue;
+                string safeName = sName.Replace("/", "_").Replace(" ", "_") + ".mat";
+                string path = $"{matDir}/{safeName}";
+                Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+                if (mat == null)
+                {
+                    mat = new Material(s);
+                    AssetDatabase.CreateAsset(mat, path);
+                }
+                mats.Add(mat);
+            }
+            AssetDatabase.SaveAssets();
+            return mats.ToArray();
         }
 
         private static void SetPrivateField(object target, string fieldName, object value)

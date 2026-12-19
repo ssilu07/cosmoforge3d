@@ -90,6 +90,10 @@ namespace CosmoForge.Editor
                 scenes.Add("Assets/Scenes/MainSandbox.unity");
             }
 
+            // Force OpenGLES3 on Android to avoid Vulkan driver/emulator SIGSEGV crashes
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3 });
+
             var buildOptions = new BuildPlayerOptions
             {
                 scenes = scenes.ToArray(),
@@ -110,6 +114,73 @@ namespace CosmoForge.Editor
             }
 
             Debug.LogError($"[CosmoForgeAndroidBuilder] Build Failed with result: {summary.result} ({summary.totalErrors} errors)");
+            EditorApplication.Exit(1);
+        }
+
+        [MenuItem("CosmoForge/Build Android Debug APK")]
+        public static void BuildDebugApk()
+        {
+            var args = Environment.GetCommandLineArgs();
+            string outputPath = GetArg(args, "-buildOutput") ?? Path.GetFullPath("Build/CosmoForge-debug.apk");
+
+            string outDir = Path.GetDirectoryName(outputPath);
+            if (!string.IsNullOrEmpty(outDir))
+            {
+                Directory.CreateDirectory(outDir);
+            }
+
+            if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.Android)
+            {
+                if (!EditorUserBuildSettings.SwitchActiveBuildTarget(BuildTargetGroup.Android, BuildTarget.Android))
+                {
+                    Debug.LogError("[CosmoForgeAndroidBuilder] Failed to switch active build target to Android.");
+                    EditorApplication.Exit(1);
+                    return;
+                }
+            }
+
+            EditorUserBuildSettings.development = true;
+            EditorUserBuildSettings.allowDebugging = true;
+            EditorUserBuildSettings.buildAppBundle = false;
+            PlayerSettings.Android.useCustomKeystore = false;
+
+            var scenes = new List<string>();
+            foreach (var s in EditorBuildSettings.scenes)
+            {
+                if (s.enabled && File.Exists(s.path))
+                {
+                    scenes.Add(s.path);
+                }
+            }
+            if (scenes.Count == 0 && File.Exists("Assets/Scenes/MainSandbox.unity"))
+            {
+                scenes.Add("Assets/Scenes/MainSandbox.unity");
+            }
+
+            // Force OpenGLES3 on Android to avoid Vulkan driver/emulator SIGSEGV crashes
+            PlayerSettings.SetUseDefaultGraphicsAPIs(BuildTarget.Android, false);
+            PlayerSettings.SetGraphicsAPIs(BuildTarget.Android, new[] { UnityEngine.Rendering.GraphicsDeviceType.OpenGLES3 });
+
+            var buildOptions = new BuildPlayerOptions
+            {
+                scenes = scenes.ToArray(),
+                locationPathName = outputPath,
+                target = BuildTarget.Android,
+                targetGroup = BuildTargetGroup.Android,
+                options = BuildOptions.Development,
+            };
+
+            Debug.Log($"[CosmoForgeAndroidBuilder] Starting Android Debug APK build -> {outputPath}");
+            BuildReport report = BuildPipeline.BuildPlayer(buildOptions);
+            BuildSummary summary = report.summary;
+
+            if (summary.result == BuildResult.Succeeded)
+            {
+                Debug.Log($"[CosmoForgeAndroidBuilder] Debug APK Build Succeeded: {outputPath} ({summary.totalSize / (1024f * 1024f):F2} MB) in {summary.totalTime.TotalSeconds:F1}s");
+                return;
+            }
+
+            Debug.LogError($"[CosmoForgeAndroidBuilder] Debug APK Build Failed with result: {summary.result} ({summary.totalErrors} errors)");
             EditorApplication.Exit(1);
         }
 

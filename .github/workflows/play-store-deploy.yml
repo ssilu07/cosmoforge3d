@@ -7,20 +7,20 @@ on:
         description: "Google Play release track"
         required: true
         type: choice
-        default: internal
+        default: production
         options:
+          - production
           - internal
           - alpha
           - beta
-          - production
       release_status:
         description: "Release status on Google Play"
         required: true
         type: choice
-        default: draft
+        default: completed
         options:
-          - draft
           - completed
+          - draft
           - halted
           - inProgress
       version_code:
@@ -34,6 +34,8 @@ on:
         type: string
         default: ""
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -154,8 +156,8 @@ jobs:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.royals.cosmoforge
           releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
-          track: ${{ inputs.track || 'internal' }}
-          status: ${{ inputs.release_status || 'draft' }}
+          track: ${{ inputs.track || 'production' }}
+          status: ${{ inputs.release_status || 'completed' }}
 
       - name: Cleanup keystore file
         if: always()
