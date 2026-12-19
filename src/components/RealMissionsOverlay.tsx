@@ -6,7 +6,8 @@
 import React, { useState } from 'react';
 import { RealMissionEvaluation } from '../types';
 import { REAL_MISSIONS } from '../data/realMissions';
-import { ChevronDown, ChevronUp, Flame, Info, Navigation2, Rocket, RotateCcw, Crosshair } from 'lucide-react';
+import { ChevronDown, ChevronUp, Flame, Info, Lock, Navigation2, Rocket, RotateCcw, Crosshair } from 'lucide-react';
+import { useMonetization } from '../monetization/MonetizationContext';
 
 interface RealMissionsOverlayProps {
   activeMissionIndex: number;
@@ -27,6 +28,7 @@ export const RealMissionsOverlay: React.FC<RealMissionsOverlayProps> = ({
 }) => {
   const mission = REAL_MISSIONS[activeMissionIndex] || REAL_MISSIONS[0];
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const { isUnlocked } = useMonetization();
 
   return (
     <div
@@ -37,22 +39,26 @@ export const RealMissionsOverlay: React.FC<RealMissionsOverlayProps> = ({
       {/* Mission Selector Tabs */}
       <div className="flex items-start sm:items-center justify-between gap-2 pb-2 border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-1 py-0.5 min-w-0">
-          {REAL_MISSIONS.map((m, idx) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => onSelectMissionIndex(idx)}
-              className={`min-h-[30px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap flex items-center gap-1 ${
-                activeMissionIndex === idx
-                  ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-md shadow-amber-500/25'
-                  : 'bg-slate-900/70 text-slate-400 hover:text-slate-200 border border-slate-800'
-              }`}
-            >
-              <span>{m.agency}</span>
-              <span className="opacity-75">•</span>
-              <span>{m.id === 'chandrayaan_3' ? 'Chandrayaan-3' : m.id === 'apollo_8' ? 'Apollo 8' : 'JWST L2'}</span>
-            </button>
-          ))}
+          {REAL_MISSIONS.map((m, idx) => {
+            const locked = !isUnlocked(`mission:${idx}`);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onSelectMissionIndex(idx)}
+                className={`min-h-[30px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap flex items-center gap-1 ${
+                  activeMissionIndex === idx
+                    ? 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 shadow-md shadow-amber-500/25'
+                    : 'bg-slate-900/70 text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+              >
+                {locked && <Lock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />}
+                <span>{m.agency}</span>
+                <span className="opacity-75">•</span>
+                <span>{m.id === 'chandrayaan_3' ? 'Chandrayaan-3' : m.id === 'apollo_8' ? 'Apollo 8' : 'JWST L2'}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">

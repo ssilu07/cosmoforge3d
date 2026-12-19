@@ -1,0 +1,9 @@
+{
+  "appId": "com.royals.cosmoforge",
+  "appName": "CosmoForge",
+  "webDir": "dist",
+  "android": {
+    "backgroundColor": "#020617",
+    "allowMixedContent": true
+  }
+}

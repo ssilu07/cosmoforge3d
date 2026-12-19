@@ -23,10 +23,13 @@ import {
   Compass,
   Eye,
   Focus,
+  Hand,
   Layers,
   Maximize2,
   Move3d,
   Sparkles,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 
 export interface ExplosionEventData {
@@ -121,10 +124,13 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
   const mountRef = useRef<HTMLDivElement>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement>(null);
 
-  // Camera Preset & Visual Scale UI State
+  // Camera Preset, Drag Mode & Visual Scale UI State
   const [cameraFollow, setCameraFollow] = useState<boolean>(false);
   const [heroScale, setHeroScale] = useState<boolean>(true);
+  const [dragMode, setDragMode] = useState<'orbit' | 'pan'>('orbit');
   const [activeCamPreset, setActiveCamPreset] = useState<'cinema' | 'funnel' | 'top' | 'closeup'>('cinema');
+  const dragModeRef = useRef<'orbit' | 'pan'>('orbit');
+  dragModeRef.current = dragMode;
 
   // Mutable refs for 60 FPS loop access without recreating Three.js scene
   const bodiesRef = useRef<CelestialBodyData[]>(bodies);
@@ -523,14 +529,15 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     const camera = new THREE.PerspectiveCamera(45, width / height, 0.5, 4000);
     cameraRef.current = camera;
 
+    const isMobileViewport = width < 1024;
     const renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isMobileViewport,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: true,
     });
     rendererRef.current = renderer;
     renderer.setSize(width, height);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileViewport ? 1.25 : 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.25;
     mount.innerHTML = '';
@@ -544,7 +551,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     scene.add(hemiLight);
 
     // 3. Deep 3D Volumetric Starfield + Nebula Dust
-    const starCount = 3200;
+    const starCount = isMobileViewport ? 1200 : 3200;
     const starPositions = new Float32Array(starCount * 3);
     const starColors = new Float32Array(starCount * 3);
     const palette = [
@@ -585,7 +592,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
 
     // 4. True 3D Deformed Spacetime Curvature Funnel Grid
     const gridExtent = 620;
-    const gridSegs = 84;
+    const gridSegs = isMobileViewport ? 40 : 84;
     const gridGeo = new THREE.PlaneGeometry(gridExtent, gridExtent, gridSegs, gridSegs);
     gridGeo.rotateX(-Math.PI / 2); // Lay flat in XZ plane
 
@@ -1561,7 +1568,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       return;
     }
 
-    if (e.button === 2 || e.button === 1 || e.shiftKey) {
+    if (e.button === 2 || e.button === 1 || e.shiftKey || dragModeRef.current === 'pan') {
       pState.isPanning = true;
     } else if (e.pointerType === 'touch' || e.button === 0) {
       pState.isOrbiting = true;
@@ -1595,7 +1602,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       const dy = midY - pState.lastY;
       pState.lastX = midX;
       pState.lastY = midY;
-      setCameraFollow(false);
+      if (cameraFollowRef.current) setCameraFollow(false);
       const panScale = cam.distance * 0.0015;
       const forwardX = -Math.sin(cam.yaw);
       const forwardZ = -Math.cos(cam.yaw);
@@ -1624,8 +1631,8 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       cam.desiredYaw -= dx * 0.0065;
       cam.desiredPitch = Math.max(0.08, Math.min(1.53, cam.desiredPitch + dy * 0.0065));
     } else if (pState.isPanning) {
-      setCameraFollow(false);
-      const panScale = cam.distance * 0.0015;
+      if (cameraFollowRef.current) setCameraFollow(false);
+      const panScale = cam.distance * 0.0018;
       const forwardX = -Math.sin(cam.yaw);
       const forwardZ = -Math.cos(cam.yaw);
       const rightX = Math.cos(cam.yaw);
@@ -1671,8 +1678,8 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       const rect = hudCanvasRef.current.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      const w = hudCanvasRef.current.width;
-      const h = hudCanvasRef.current.height;
+      const w = rect.width;
+      const h = rect.height;
 
       let closestId: string | null = null;
       let minScreenDist = e.pointerType === 'touch' ? 42 : 34; // Slightly wider tap tolerance on touch
@@ -1777,6 +1784,53 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         </div>
       )}
 
+      {/* 3b. Floating Right-Side Touch Zoom & Pan Controls (Easy 1-Thumb Mobile Control) */}
+      {!hideBottomDock && (
+        <div
+          className="absolute right-2.5 bottom-32 sm:bottom-24 z-20 flex flex-col gap-1.5 bg-slate-950/85 border border-slate-800/90 p-1.5 rounded-2xl shadow-xl"
+          onMouseDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const cam = camSphericalRef.current;
+              cam.desiredDistance = Math.max(10.0, cam.desiredDistance * 0.72);
+            }}
+            aria-label="Zoom In"
+            className="p-2 rounded-xl bg-slate-900/90 text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
+            title="Zoom In"
+          >
+            <ZoomIn className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const cam = camSphericalRef.current;
+              cam.desiredDistance = Math.min(1200.0, cam.desiredDistance * 1.38);
+            }}
+            aria-label="Zoom Out"
+            className="p-2 rounded-xl bg-slate-900/90 text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
+            title="Zoom Out"
+          >
+            <ZoomOut className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setDragMode((prev) => (prev === 'orbit' ? 'pan' : 'orbit'))}
+            aria-label="Toggle Pan Mode"
+            className={`p-2 rounded-xl active:scale-95 transition ${
+              dragMode === 'pan'
+                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
+                : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800'
+            }`}
+            title={dragMode === 'pan' ? '1-Finger Pan Active (Tap for Orbit)' : 'Switch to 1-Finger Pan'}
+          >
+            <Hand className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* 4. Bottom-Center 3D Camera & Quick Planet Follow Dock */}
       {!hideBottomDock && (
       <div
@@ -1790,7 +1844,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
             role="region"
             aria-label="Celestial bodies quick selector"
             tabIndex={0}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto no-scrollbar w-full lg:w-auto max-w-full"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto touch-pan-x no-scrollbar w-full lg:w-auto max-w-full"
           >
             <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5 flex items-center gap-1 shrink-0">
               <Focus className="w-3 h-3 text-cyan-400" aria-hidden="true" /> Bodies:

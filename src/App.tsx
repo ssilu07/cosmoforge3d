@@ -15,6 +15,9 @@ import { RealMissionsOverlay } from './components/RealMissionsOverlay';
 import { GUIDED_LABS, GuidedLabsOverlay } from './components/GuidedLabsOverlay';
 import { DirectorDock } from './components/DirectorDock';
 import { ShareDialog } from './components/ShareDialog';
+import { PaywallModal } from './components/PaywallModal';
+import { SimulatedAdModal } from './components/SimulatedAdModal';
+import { useMonetization } from './monetization/MonetizationContext';
 import { REAL_MISSIONS } from './data/realMissions';
 import { buildShareableUniverseUrl, readSharedUniverseFromLocation } from './engine/UniverseSerializer';
 import { Sparkles } from 'lucide-react';
@@ -22,6 +25,11 @@ import { Sparkles } from 'lucide-react';
 export const App: React.FC = () => {
   const engine = useMemo(() => new GravityEngine(), []);
   const audio = useMemo(() => new CosmicAudioSynth(), []);
+  const {
+    requireAccess,
+    maybeShowInterstitial,
+    setBannerSuppressed,
+  } = useMonetization();
 
   // Application State
   const [mode, setMode] = useState<WorkbenchMode>('solar_system');
@@ -282,7 +290,13 @@ export const App: React.FC = () => {
       if (isShareOpen) return;
 
       if (e.key === 'h' || e.key === 'H') {
-        setIsDirectorMode((prev) => !prev);
+        if (isDirectorMode) {
+          setIsDirectorMode(false);
+        } else {
+          requireAccess('director_mode', 'Director Mode & Video Capture', () => {
+            setIsDirectorMode(true);
+          });
+        }
       } else if (e.code === 'Space') {
         e.preventDefault();
         setIsPaused((prev) => !prev);
@@ -290,10 +304,18 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isShareOpen]);
+  }, [isShareOpen, isDirectorMode, requireAccess]);
+
+  // Suppress banner ads cleanly while in Director Mode or Share Dialog
+  useEffect(() => {
+    setBannerSuppressed(isDirectorMode || isShareOpen);
+  }, [isDirectorMode, isShareOpen, setBannerSuppressed]);
 
   // Handle Mode Change
   const handleModeChange = (newMode: WorkbenchMode) => {
+    if (newMode !== mode) {
+      void maybeShowInterstitial(`mode_switch:${newMode}`);
+    }
     setMode(newMode);
     setSelectedBodyId(null);
     setIsDrawerOpen(false);
@@ -617,10 +639,11 @@ export const App: React.FC = () => {
     }
   };
 
-  // Fixed Physics & Audio Tick (60 FPS)
+  // Fixed Physics & Audio Tick (60 FPS physics, throttled ~8Hz React UI sync for butter-smooth mobile)
   useEffect(() => {
     let animId: number;
     let lastTime = performance.now();
+    let lastUiSyncTime = 0;
     let frameCounter = 0;
 
     const tick = (now: number) => {
@@ -636,28 +659,41 @@ export const App: React.FC = () => {
           if (historyBufferRef.current.length > 0) {
             const prevSnapshot = historyBufferRef.current.pop()!;
             bodiesRef.current = prevSnapshot;
-            setBodies(prevSnapshot);
+            if (now - lastUiSyncTime >= 100) {
+              lastUiSyncTime = now;
+              setBodies(prevSnapshot);
+            }
           }
         } else {
-          // Record Snapshot for Rewind every 2nd frame (~30Hz rewind buffer)
+          // Lightweight snapshot for Rewind every 10th frame (~6Hz) without cloning huge trails
           frameCounter++;
-          if (frameCounter % 2 === 0) {
-            historyBufferRef.current.push(structuredClone(currentBodies));
-            if (historyBufferRef.current.length > 240) {
+          if (frameCounter % 10 === 0) {
+            const lightSnapshot = currentBodies.map((b) => ({
+              ...b,
+              position: { x: b.position.x, y: b.position.y },
+              velocity: { x: b.velocity.x, y: b.velocity.y },
+              trail: b.trail.slice(-24),
+            }));
+            historyBufferRef.current.push(lightSnapshot);
+            if (historyBufferRef.current.length > 60) {
               historyBufferRef.current.shift();
             }
           }
 
           // Advance Physics Integration & Radiative Thermodynamics
           const effectiveDt = dt * curTimeScale;
+          const prevCount = currentBodies.length;
           engine.stepVelocityVerlet(currentBodies, effectiveDt);
           engine.updatePlanetaryTemperatures(currentBodies);
 
+          let structureChanged = false;
+
           // Evaluate Collisions & Mergers -> Trigger 3D Particle Shockwave!
           engine.resolveCollisions(currentBodies, (primary, secondary) => {
+            structureChanged = true;
             audio.playSupernovaBoom();
             setExplosions((prev) => [
-              ...prev.slice(-8),
+              ...prev.slice(-6),
               {
                 id: `col_${Date.now()}_${Math.random()}`,
                 x: primary.position.x,
@@ -674,9 +710,10 @@ export const App: React.FC = () => {
 
           // Evaluate Roche Limit Tidal Disruptions -> Trigger 3D Ring Formation!
           engine.evaluateRocheDisruptions(currentBodies, (primary, moon) => {
+            structureChanged = true;
             audio.playSupernovaBoom();
             setExplosions((prev) => [
-              ...prev.slice(-8),
+              ...prev.slice(-6),
               {
                 id: `roche_${Date.now()}_${Math.random()}`,
                 x: primary.position.x,
@@ -691,22 +728,34 @@ export const App: React.FC = () => {
             );
           });
 
-          // Update Spacetime Hum
-          const centerWarp = engine.calculateSpacetimeCurvature(0, 0, currentBodies);
-          audio.updateSpacetimeHum(centerWarp);
+          if (currentBodies.length !== prevCount) {
+            structureChanged = true;
+          }
+
+          // Update Spacetime Hum every 4th frame
+          if (frameCounter % 4 === 0) {
+            const centerWarp = engine.calculateSpacetimeCurvature(0, 0, currentBodies);
+            audio.updateSpacetimeHum(centerWarp);
+          }
 
           // Advance Elapsed Clock for Missions / Puzzles
+          const shouldSyncUi = structureChanged || now - lastUiSyncTime >= 125;
           if (modeRef.current === 'puzzles') {
             const nextElapsed = puzzleElapsedRef.current + effectiveDt;
             puzzleElapsedRef.current = nextElapsed;
-            setPuzzleElapsed(nextElapsed);
-            setPuzzleResult(PUZZLE_MISSIONS[puzzleIndexRef.current].evaluate(currentBodies, nextElapsed));
-          } else if (modeRef.current === 'missions') {
+            if (shouldSyncUi) {
+              setPuzzleElapsed(nextElapsed);
+              setPuzzleResult(PUZZLE_MISSIONS[puzzleIndexRef.current].evaluate(currentBodies, nextElapsed));
+            }
+          } else if (modeRef.current === 'missions' && shouldSyncUi) {
             setMissionElapsed((prev) => prev + effectiveDt);
           }
 
-          // Trigger state update
-          setBodies([...currentBodies]);
+          // Throttle React state sync to ~8Hz (Three.js reads bodiesRef at full 60FPS!)
+          if (shouldSyncUi) {
+            lastUiSyncTime = now;
+            setBodies([...currentBodies]);
+          }
         }
       }
 
@@ -956,8 +1005,10 @@ export const App: React.FC = () => {
             }}
             isDirectorMode={isDirectorMode}
             onToggleDirectorMode={() => {
-              setIsDrawerOpen(false);
-              setIsDirectorMode(true);
+              requireAccess('director_mode', 'Director Mode & Video Capture', () => {
+                setIsDrawerOpen(false);
+                setIsDirectorMode(true);
+              });
             }}
             onOpenShare={handleOpenShare}
             isDrawerOpen={isDrawerOpen}
@@ -967,8 +1018,11 @@ export const App: React.FC = () => {
           <CelestialDrawer
             selectedPreset={selectedPreset}
             onSelectPreset={(type) => {
-              setSelectedPreset(type);
-              setIsSlingshotActive(true);
+              const label = type.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+              requireAccess(`body:${type}`, label, () => {
+                setSelectedPreset(type);
+                setIsSlingshotActive(true);
+              });
             }}
             isSlingshotActive={isSlingshotActive}
             onToggleSlingshot={() => setIsSlingshotActive((prev) => !prev)}
@@ -995,12 +1049,14 @@ export const App: React.FC = () => {
               activeLabIndex={labIndex}
               onSelectLabIndex={(idx) => {
                 const lab = GUIDED_LABS[idx];
-                const nextBodies = lab.setup();
-                setLabIndex(idx);
-                setBodies(nextBodies);
-                setSelectedBodyId(!isMobile ? (nextBodies[1]?.id ?? null) : null);
-                setShowHabitableZone(idx !== 2);
-                setIsPaused(false);
+                requireAccess(`lab:${idx}`, lab.title, () => {
+                  const nextBodies = lab.setup();
+                  setLabIndex(idx);
+                  setBodies(nextBodies);
+                  setSelectedBodyId(!isMobile ? (nextBodies[1]?.id ?? null) : null);
+                  setShowHabitableZone(idx !== 2);
+                  setIsPaused(false);
+                });
               }}
               bodies={bodies}
               engine={engine}
@@ -1020,14 +1076,16 @@ export const App: React.FC = () => {
               activeMissionIndex={missionIndex}
               onSelectMissionIndex={(idx) => {
                 const mission = REAL_MISSIONS[idx];
-                const nextBodies = mission.setup();
-                setMissionIndex(idx);
-                setMissionElapsed(0);
-                setBodies(nextBodies);
-                setSelectedBodyId(!isMobile ? (nextBodies[2]?.id ?? null) : null);
-                setDirectorCaption(mission.defaultCaption);
-                setTimeScale(mission.recommendedTimeScale);
-                setIsPaused(false);
+                requireAccess(`mission:${idx}`, mission.title, () => {
+                  const nextBodies = mission.setup();
+                  setMissionIndex(idx);
+                  setMissionElapsed(0);
+                  setBodies(nextBodies);
+                  setSelectedBodyId(!isMobile ? (nextBodies[2]?.id ?? null) : null);
+                  setDirectorCaption(mission.defaultCaption);
+                  setTimeScale(mission.recommendedTimeScale);
+                  setIsPaused(false);
+                });
               }}
               evaluation={missionEval}
               onExecuteBurn={handleAdjustVelocity}
@@ -1058,6 +1116,7 @@ export const App: React.FC = () => {
               }}
               evalResult={puzzleResult}
               onResetMission={() => {
+                void maybeShowInterstitial('puzzle_reset');
                 setPuzzleElapsed(0);
                 setBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
               }}
@@ -1102,6 +1161,10 @@ export const App: React.FC = () => {
           }
         }}
       />
+
+      {/* 5. Monetization Modals: Pro Paywall & Web-Only Ad Preview */}
+      <PaywallModal />
+      <SimulatedAdModal />
     </div>
   );
 };

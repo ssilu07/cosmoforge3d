@@ -6,7 +6,8 @@
 import React, { useId, useState } from 'react';
 import { CelestialBodyData } from '../types';
 import { GravityEngine } from '../engine/GravityEngine';
-import { FlaskConical, RotateCcw, Sparkles, ChevronRight, ChevronDown, ChevronUp } from 'lucide-react';
+import { FlaskConical, Lock, RotateCcw, Sparkles, ChevronRight, ChevronDown, ChevronUp } from 'lucide-react';
+import { useMonetization } from '../monetization/MonetizationContext';
 
 export interface GuidedLabPreset {
   id: 'vis_viva' | 'kepler_third' | 'roche_tidal';
@@ -196,6 +197,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
   const lab = GUIDED_LABS[activeLabIndex] || GUIDED_LABS[0];
   const uidPrefix = useId();
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const { isUnlocked } = useMonetization();
 
   // Lab 1 refs
   const star1 = bodies.find((b) => b.id === 'lab_star');
@@ -272,20 +274,24 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
       {/* Lab Selector Header */}
       <div className="flex items-start sm:items-center justify-between gap-2 pb-2 border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-1 py-0.5 min-w-0">
-          {GUIDED_LABS.map((item, idx) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectLabIndex(idx)}
-              className={`min-h-[30px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap ${
-                activeLabIndex === idx
-                  ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 shadow-md shadow-emerald-500/25'
-                  : 'bg-slate-900/70 text-slate-400 hover:text-slate-200 border border-slate-800'
-              }`}
-            >
-              {item.shortTitle}
-            </button>
-          ))}
+          {GUIDED_LABS.map((item, idx) => {
+            const locked = !isUnlocked(`lab:${idx}`);
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectLabIndex(idx)}
+                className={`min-h-[30px] px-2 py-1 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap flex items-center gap-1 ${
+                  activeLabIndex === idx
+                    ? 'bg-gradient-to-r from-emerald-400 to-cyan-400 text-slate-950 shadow-md shadow-emerald-500/25'
+                    : 'bg-slate-900/70 text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+              >
+                {locked && <Lock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />}
+                <span>{item.shortTitle}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">

@@ -6,7 +6,8 @@
 import React, { useEffect } from 'react';
 import { BodyType } from '../types';
 import { Icon3D } from './Icon3D';
-import { Crosshair, MousePointerClick, X } from 'lucide-react';
+import { Crosshair, Lock, MousePointerClick, X } from 'lucide-react';
+import { useMonetization } from '../monetization/MonetizationContext';
 
 interface CelestialDrawerProps {
   selectedPreset: BodyType | null;
@@ -27,6 +28,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
   isOpen = false,
   onClose,
 }) => {
+  const { isUnlocked } = useMonetization();
   const celestialPresets: {
     type: BodyType;
     label: string;
@@ -117,22 +119,35 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
 
           {/* 3D Celestial Icons Grid */}
           <div className="grid grid-cols-2 gap-2">
-            {celestialPresets.map((preset) => (
-              <Icon3D
-                key={preset.type}
-                type={preset.type}
-                label={preset.label}
-                sublabel={preset.sublabel}
-                color={preset.color}
-                isSelected={selectedPreset === preset.type}
-                onClick={() => {
-                  onSelectPreset(preset.type);
-                  if (onClose && window.innerWidth < 1024) {
-                    onClose();
-                  }
-                }}
-              />
-            ))}
+            {celestialPresets.map((preset) => {
+              const locked = !isUnlocked(`body:${preset.type}`);
+              return (
+                <div key={preset.type} className="relative">
+                  <Icon3D
+                    type={preset.type}
+                    label={preset.label}
+                    sublabel={preset.sublabel}
+                    color={preset.color}
+                    isSelected={selectedPreset === preset.type}
+                    onClick={() => {
+                      onSelectPreset(preset.type);
+                      if (!locked && onClose && window.innerWidth < 1024) {
+                        onClose();
+                      }
+                    }}
+                  />
+                  {locked && (
+                    <span
+                      aria-label="Pro feature"
+                      className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[8px] font-mono font-bold shadow"
+                    >
+                      <Lock className="w-2.5 h-2.5" aria-hidden="true" />
+                      PRO
+                    </span>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
 

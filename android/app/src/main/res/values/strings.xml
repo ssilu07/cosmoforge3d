@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CosmoForge</string>
+    <string name="title_activity_main">CosmoForge</string>
+    <string name="package_name">com.royals.cosmoforge</string>
+    <string name="custom_url_scheme">com.royals.cosmoforge</string>
+
+    <!-- Google AdMob Production IDs -->
+    <string name="admob_app_id">ca-app-pub-1811294933992844~4835105149</string>
+    <string name="admob_banner_id">ca-app-pub-1811294933992844/5657232221</string>
+    <string name="admob_interstitial_id">ca-app-pub-1811294933992844/9163719622</string>
+    <string name="admob_rewarded_id">ca-app-pub-1811294933992844/4643533453</string>
+</resources>

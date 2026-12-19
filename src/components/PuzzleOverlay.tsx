@@ -5,8 +5,9 @@
 
 import React, { useState } from 'react';
 import { CelestialBodyData, PuzzleMission } from '../types';
-import { Award, CheckCircle2, ChevronDown, ChevronUp, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
+import { Award, CheckCircle2, ChevronDown, ChevronUp, Lock, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
 import confetti from 'canvas-confetti';
+import { useMonetization } from '../monetization/MonetizationContext';
 
 interface PuzzleOverlayProps {
   onLoadMissionBodies: (bodies: CelestialBodyData[]) => void;
@@ -416,10 +417,13 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
 }) => {
   const mission = PUZZLE_MISSIONS[activeMissionIndex];
   const [isCollapsed, setIsCollapsed] = useState(false);
+  const { isUnlocked, requireAccess } = useMonetization();
 
   const handleSelect = (idx: number) => {
-    onSelectMissionIndex(idx);
-    onLoadMissionBodies(PUZZLE_MISSIONS[idx].setup());
+    requireAccess(`puzzle:${idx}`, PUZZLE_MISSIONS[idx].title, () => {
+      onSelectMissionIndex(idx);
+      onLoadMissionBodies(PUZZLE_MISSIONS[idx].setup());
+    });
   };
 
   // Trigger Confetti on Victory
@@ -443,20 +447,24 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
       {/* Level Selector Tabs */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-1 py-0.5 min-w-0">
-          {PUZZLE_MISSIONS.map((m, idx) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => handleSelect(idx)}
-              className={`min-h-[30px] px-2.5 py-1 text-xs font-bold rounded-lg transition-all ${
-                activeMissionIndex === idx
-                  ? 'bg-fuchsia-600 text-white shadow-md shadow-fuchsia-600/30'
-                  : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
-              }`}
-            >
-              L{idx + 1}
-            </button>
-          ))}
+          {PUZZLE_MISSIONS.map((m, idx) => {
+            const locked = !isUnlocked(`puzzle:${idx}`);
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => handleSelect(idx)}
+                className={`min-h-[30px] px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
+                  activeMissionIndex === idx
+                    ? 'bg-fuchsia-600 text-white shadow-md shadow-fuchsia-600/30'
+                    : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
+                }`}
+              >
+                {locked && <Lock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />}
+                <span>L{idx + 1}</span>
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
