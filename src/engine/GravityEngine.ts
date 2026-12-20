@@ -16,39 +16,81 @@ export class GravityEngine {
   public softening: number = 0.05; // Plummer epsilon
   public c: number = 50.0; // Speed of light in simulation units
 
+  // Reusable flat scratch buffers for zero-allocation Velocity Verlet integration
+  private accCapacity: number = 32;
+  private accX0: Float64Array = new Float64Array(32);
+  private accY0: Float64Array = new Float64Array(32);
+  private accX1: Float64Array = new Float64Array(32);
+  private accY1: Float64Array = new Float64Array(32);
+
+  private ensureAccCapacity(n: number): void {
+    if (n <= this.accCapacity) return;
+    let nextCap = this.accCapacity;
+    while (nextCap < n) nextCap *= 2;
+    this.accCapacity = nextCap;
+    this.accX0 = new Float64Array(nextCap);
+    this.accY0 = new Float64Array(nextCap);
+    this.accX1 = new Float64Array(nextCap);
+    this.accY1 = new Float64Array(nextCap);
+  }
+
   /**
-   * Calculates gravitational acceleration on a target body from all other bodies.
+   * Computes gravitational accelerations into pre-allocated flat Float64Arrays.
    */
-  public computeAccelerations(bodies: CelestialBodyData[]): Vector2D[] {
+  private computeAccelerationsInto(
+    bodies: CelestialBodyData[],
+    outX: Float64Array,
+    outY: Float64Array
+  ): void {
     const n = bodies.length;
-    const accels: Vector2D[] = Array.from({ length: n }, () => ({ x: 0, y: 0 }));
+    for (let i = 0; i < n; i++) {
+      outX[i] = 0;
+      outY[i] = 0;
+    }
     const epsSqr = this.softening * this.softening;
+    const G = this.G;
 
     for (let i = 0; i < n; i++) {
       const b1 = bodies[i];
       if (b1.isDestroyed) continue;
+      const x1 = b1.position.x;
+      const y1 = b1.position.y;
+      const m1 = b1.mass;
 
       for (let j = i + 1; j < n; j++) {
         const b2 = bodies[j];
         if (b2.isDestroyed) continue;
 
-        const dx = b2.position.x - b1.position.x;
-        const dy = b2.position.y - b1.position.y;
+        const dx = b2.position.x - x1;
+        const dy = b2.position.y - y1;
         const r2 = dx * dx + dy * dy + epsSqr;
         const dist = Math.sqrt(r2);
-        const invDist3 = 1.0 / (dist * dist * dist);
+        const fOverR = G / (r2 * dist);
 
-        // F = G * m1 * m2 / r^2
-        const fOverR = this.G * invDist3;
+        const fx = dx * fOverR;
+        const fy = dy * fOverR;
+        const m2 = b2.mass;
 
-        accels[i].x += dx * (b2.mass * fOverR);
-        accels[i].y += dy * (b2.mass * fOverR);
+        outX[i] += fx * m2;
+        outY[i] += fy * m2;
 
-        accels[j].x -= dx * (b1.mass * fOverR);
-        accels[j].y -= dy * (b1.mass * fOverR);
+        outX[j] -= fx * m1;
+        outY[j] -= fy * m1;
       }
     }
+  }
 
+  /**
+   * Calculates gravitational acceleration on a target body from all other bodies.
+   */
+  public computeAccelerations(bodies: CelestialBodyData[]): Vector2D[] {
+    const n = bodies.length;
+    this.ensureAccCapacity(n);
+    this.computeAccelerationsInto(bodies, this.accX0, this.accY0);
+    const accels: Vector2D[] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      accels[i] = { x: this.accX0[i], y: this.accY0[i] };
+    }
     return accels;
   }
 
@@ -58,49 +100,72 @@ export class GravityEngine {
    * v(t + dt) = v(t) + 0.5 * (a(t) + a(t + dt)) * dt
    */
   public stepVelocityVerlet(bodies: CelestialBodyData[], dt: number): void {
-    if (bodies.length === 0 || dt === 0) return;
+    const n = bodies.length;
+    if (n === 0 || dt === 0) return;
 
-    const maxSubDt = 0.008;
-    const steps = Math.min(80, Math.max(1, Math.ceil(Math.abs(dt) / maxSubDt)));
-    const subDt = dt / steps;
+    const clampedDt = Math.max(-0.5, Math.min(0.5, dt));
+    const maxSubDt = 0.012;
+    const steps = Math.min(32, Math.max(1, Math.ceil(Math.abs(clampedDt) / maxSubDt)));
+    const subDt = clampedDt / steps;
+    const halfSubDt = 0.5 * subDt;
+    const halfSubDtSq = 0.5 * subDt * subDt;
+
+    this.ensureAccCapacity(n);
+    const ax0 = this.accX0;
+    const ay0 = this.accY0;
+    const ax1 = this.accX1;
+    const ay1 = this.accY1;
 
     for (let s = 0; s < steps; s++) {
       // Step 1: Initial accelerations a(t)
-      const a0 = this.computeAccelerations(bodies);
+      this.computeAccelerationsInto(bodies, ax0, ay0);
 
       // Step 2: Update positions x(t + subDt)
-      for (let i = 0; i < bodies.length; i++) {
+      for (let i = 0; i < n; i++) {
         const b = bodies[i];
         if (b.isDestroyed) continue;
 
-        b.position.x += b.velocity.x * subDt + 0.5 * a0[i].x * subDt * subDt;
-        b.position.y += b.velocity.y * subDt + 0.5 * a0[i].y * subDt * subDt;
+        b.position.x += b.velocity.x * subDt + ax0[i] * halfSubDtSq;
+        b.position.y += b.velocity.y * subDt + ay0[i] * halfSubDtSq;
       }
 
       // Step 3: Compute new accelerations a(t + subDt)
-      const a1 = this.computeAccelerations(bodies);
+      this.computeAccelerationsInto(bodies, ax1, ay1);
 
       // Step 4: Update velocities v(t + subDt)
-      for (let i = 0; i < bodies.length; i++) {
+      for (let i = 0; i < n; i++) {
         const b = bodies[i];
         if (b.isDestroyed) continue;
 
-        b.velocity.x += 0.5 * (a0[i].x + a1[i].x) * subDt;
-        b.velocity.y += 0.5 * (a0[i].y + a1[i].y) * subDt;
+        b.velocity.x += (ax0[i] + ax1[i]) * halfSubDt;
+        b.velocity.y += (ay0[i] + ay1[i]) * halfSubDt;
       }
     }
 
-    // Update rotational spin & trail history once per frame
-    for (let i = 0; i < bodies.length; i++) {
+    // Update rotational spin & trail history once per frame (distance-gated + object reuse)
+    const spinDt = Math.min(Math.abs(clampedDt), 0.05) * (clampedDt < 0 ? -1 : 1);
+    for (let i = 0; i < n; i++) {
       const b = bodies[i];
       if (b.isDestroyed) continue;
 
-      b.spinAngle += b.spinSpeed * Math.min(dt, 0.05);
+      b.spinAngle += b.spinSpeed * spinDt;
 
       if (!b.trail) b.trail = [];
-      b.trail.push({ x: b.position.x, y: b.position.y });
-      if (b.trail.length > 110) {
-        b.trail.shift();
+      const len = b.trail.length;
+      if (len > 0) {
+        const last = b.trail[len - 1];
+        const dx = b.position.x - last.x;
+        const dy = b.position.y - last.y;
+        if (dx * dx + dy * dy <= 0.25) continue;
+      }
+
+      if (len >= 110) {
+        const reused = b.trail.shift()!;
+        reused.x = b.position.x;
+        reused.y = b.position.y;
+        b.trail.push(reused);
+      } else {
+        b.trail.push({ x: b.position.x, y: b.position.y });
       }
     }
   }
@@ -188,36 +253,41 @@ export class GravityEngine {
   }
 
   /**
-   * Predicts forward ghost trajectory coordinates up to maxSteps (500 steps)
-   * without mutating live world states.
+   * Zero-allocation forward trajectory predictor writing directly into a flat Float32Array
+   * as interleaved (x, yVal, z) triplets. Returns the number of vertices written.
    */
-  public predictForwardTrajectory(
+  public predictForwardTrajectoryInto(
     target: CelestialBodyData,
     allBodies: CelestialBodyData[],
+    outBuffer: Float32Array,
     maxSteps: number = 300,
-    dt: number = 0.04
-  ): Vector2D[] {
-    const points: Vector2D[] = [];
+    dt: number = 0.04,
+    yVal: number = 0.2,
+    startVertexOffset: number = 0
+  ): number {
     let curX = target.position.x;
     let curY = target.position.y;
     let curVx = target.velocity.x;
     let curVy = target.velocity.y;
     const epsSqr = this.softening * this.softening;
+    const G = this.G;
+    const maxVertices = Math.floor(outBuffer.length / 3);
+    const steps = Math.min(maxSteps, Math.max(0, maxVertices - startVertexOffset));
+    const n = allBodies.length;
+    const targetId = target.id;
 
-    for (let s = 0; s < maxSteps; s++) {
+    for (let s = 0; s < steps; s++) {
       let ax = 0;
       let ay = 0;
 
-      for (let i = 0; i < allBodies.length; i++) {
+      for (let i = 0; i < n; i++) {
         const other = allBodies[i];
-        if (other.id === target.id || other.isDestroyed) continue;
+        if (other.id === targetId || other.isDestroyed) continue;
 
         const dx = other.position.x - curX;
         const dy = other.position.y - curY;
         const distSqr = dx * dx + dy * dy + epsSqr;
-        const dist = Math.sqrt(distSqr);
-        const invDist3 = 1.0 / (dist * dist * dist);
-        const fOverR = this.G * other.mass * invDist3;
+        const fOverR = (G * other.mass) / (distSqr * Math.sqrt(distSqr));
 
         ax += dx * fOverR;
         ay += dy * fOverR;
@@ -228,7 +298,58 @@ export class GravityEngine {
       curX += curVx * dt;
       curY += curVy * dt;
 
-      points.push({ x: curX, y: curY });
+      const o = (startVertexOffset + s) * 3;
+      outBuffer[o] = curX;
+      outBuffer[o + 1] = yVal;
+      outBuffer[o + 2] = curY;
+    }
+
+    return startVertexOffset + steps;
+  }
+
+  /**
+   * Predicts forward ghost trajectory coordinates up to maxSteps (500 steps)
+   * without mutating live world states.
+   */
+  public predictForwardTrajectory(
+    target: CelestialBodyData,
+    allBodies: CelestialBodyData[],
+    maxSteps: number = 300,
+    dt: number = 0.04
+  ): Vector2D[] {
+    const points: Vector2D[] = new Array(maxSteps);
+    let curX = target.position.x;
+    let curY = target.position.y;
+    let curVx = target.velocity.x;
+    let curVy = target.velocity.y;
+    const epsSqr = this.softening * this.softening;
+    const G = this.G;
+    const n = allBodies.length;
+    const targetId = target.id;
+
+    for (let s = 0; s < maxSteps; s++) {
+      let ax = 0;
+      let ay = 0;
+
+      for (let i = 0; i < n; i++) {
+        const other = allBodies[i];
+        if (other.id === targetId || other.isDestroyed) continue;
+
+        const dx = other.position.x - curX;
+        const dy = other.position.y - curY;
+        const distSqr = dx * dx + dy * dy + epsSqr;
+        const fOverR = (G * other.mass) / (distSqr * Math.sqrt(distSqr));
+
+        ax += dx * fOverR;
+        ay += dy * fOverR;
+      }
+
+      curVx += ax * dt;
+      curVy += ay * dt;
+      curX += curVx * dt;
+      curY += curVy * dt;
+
+      points[s] = { x: curX, y: curY };
     }
 
     return points;
@@ -362,12 +483,19 @@ export class GravityEngine {
    * based on distance and luminosity of active stars.
    */
   public updatePlanetaryTemperatures(bodies: CelestialBodyData[]): void {
-    const stars = bodies.filter(
-      (b) => !b.isDestroyed && (b.type === 'star' || b.type === 'hypergiant')
-    );
-    if (stars.length === 0) return;
+    const n = bodies.length;
+    let hasStar = false;
+    for (let i = 0; i < n; i++) {
+      const b = bodies[i];
+      if (!b.isDestroyed && (b.type === 'star' || b.type === 'hypergiant')) {
+        hasStar = true;
+        break;
+      }
+    }
+    if (!hasStar) return;
 
-    for (const body of bodies) {
+    for (let i = 0; i < n; i++) {
+      const body = bodies[i];
       if (
         body.isDestroyed ||
         (body.type !== 'terrestrial' &&
@@ -379,7 +507,9 @@ export class GravityEngine {
       }
 
       let flux = 0;
-      for (const star of stars) {
+      for (let j = 0; j < n; j++) {
+        const star = bodies[j];
+        if (star.isDestroyed || (star.type !== 'star' && star.type !== 'hypergiant')) continue;
         const { lumRel } = this.computeHabitableZone(star);
         const dx = body.position.x - star.position.x;
         const dy = body.position.y - star.position.y;

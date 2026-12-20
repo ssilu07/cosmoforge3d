@@ -63,7 +63,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
       {/* Live On-Screen Lower-Third Caption Preview */}
       {caption.trim().length > 0 && (
         <div className="absolute bottom-24 left-3 right-3 sm:bottom-8 sm:left-8 sm:right-auto z-20 pointer-events-none sm:max-w-[65vw]">
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-r-xl bg-gradient-to-r from-slate-950/90 via-slate-900/75 to-transparent border-l-4 border-cyan-400 backdrop-blur-sm">
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-r-xl bg-gradient-to-r from-slate-950/95 via-slate-900/85 to-transparent border-l-4 border-cyan-400 lg:backdrop-blur-sm">
             <span className="text-sm sm:text-base font-bold tracking-tight text-slate-50 drop-shadow">
               {caption}
             </span>
@@ -78,7 +78,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
         onPointerDown={(e) => e.stopPropagation()}
       >
         {showCaptionEditor && (
-          <div className="w-full sm:w-80 p-3 rounded-2xl bg-slate-950/92 backdrop-blur-md border border-slate-700/80 shadow-2xl space-y-1.5">
+          <div className="w-full sm:w-80 p-3 rounded-2xl bg-slate-950/95 lg:bg-slate-950/92 lg:backdrop-blur-md border border-slate-700/80 shadow-2xl space-y-1.5">
             <label
               htmlFor={captionInputId}
               className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 flex items-center justify-between"
@@ -105,7 +105,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 rounded-2xl bg-slate-950/90 backdrop-blur-md border border-slate-800/90 shadow-2xl text-xs max-w-full">
+        <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 rounded-2xl bg-slate-950/95 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-800/90 shadow-2xl text-xs max-w-full">
           <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-fuchsia-300 pr-1.5 border-r border-slate-800 shrink-0">
             <Film className="w-3.5 h-3.5 text-fuchsia-400" aria-hidden="true" />
             <span>Director</span>

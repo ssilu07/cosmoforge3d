@@ -88,7 +88,11 @@ interface BodyMeshRecord {
   coronaSprite?: THREE.Sprite;
   pointLight?: THREE.PointLight;
   trailLine: THREE.Line;
+  trailPositions: Float32Array;
+  trailPosAttr: THREE.BufferAttribute;
   plumbLine: THREE.Line;
+  plumbPositions: Float32Array;
+  plumbPosAttr: THREE.BufferAttribute;
   lastRingState?: boolean;
   bodyType: string;
 }
@@ -104,7 +108,7 @@ interface ActiveExplosion3D {
   maxAge: number;
 }
 
-export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvasProps>(({
+export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, SpacetimeCanvasProps>(({
   bodies,
   selectedBodyId,
   onSelectBody,
@@ -480,7 +484,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       group.add(points);
 
       // 2. Expanding 3D Shockwave Ring
-      const ringGeo = new THREE.RingGeometry(0.8, 1.35, 48);
+      const ringGeo = new THREE.RingGeometry(0.8, 1.35, window.innerWidth < 1024 ? 28 : 48);
       ringGeo.rotateX(-Math.PI / 2);
       const ringMat = new THREE.MeshBasicMaterial({
         color: exp.type === 'roche' ? 0x00f0ff : 0xfbbf24,
@@ -533,7 +537,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     const renderer = new THREE.WebGLRenderer({
       antialias: !isMobileViewport,
       powerPreference: 'high-performance',
-      preserveDrawingBuffer: true,
+      preserveDrawingBuffer: false,
     });
     rendererRef.current = renderer;
     renderer.setSize(width, height);
@@ -592,7 +596,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
 
     // 4. True 3D Deformed Spacetime Curvature Funnel Grid
     const gridExtent = 620;
-    const gridSegs = isMobileViewport ? 40 : 84;
+    const gridSegs = isMobileViewport ? 32 : 84;
     const gridGeo = new THREE.PlaneGeometry(gridExtent, gridExtent, gridSegs, gridSegs);
     gridGeo.rotateX(-Math.PI / 2); // Lay flat in XZ plane
 
@@ -624,29 +628,47 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     spacetimeGroup.add(spacetimeWireMesh);
     scene.add(spacetimeGroup);
 
-    // 5. Forward Predicted Trajectory 3D Line & Slingshot Preview 3D Line
+    // 5. Forward Predicted Trajectory 3D Line & Slingshot Preview 3D Line (pre-allocated)
+    const MAX_TRAIL = 120;
+    const MAX_GHOST_STEPS = 400;
+    const MAX_SLING_STEPS = 320;
+
+    const ghostPositions = new Float32Array(MAX_GHOST_STEPS * 3);
+    const ghostPosAttr = new THREE.BufferAttribute(ghostPositions, 3);
+    ghostPosAttr.setUsage(THREE.DynamicDrawUsage);
     const ghostGeo = new THREE.BufferGeometry();
+    ghostGeo.setAttribute('position', ghostPosAttr);
+    ghostGeo.setDrawRange(0, 0);
     const ghostMat = new THREE.LineBasicMaterial({
       color: 0x00f0ff,
       transparent: true,
       opacity: 0.85,
     });
     const ghostLine = new THREE.Line(ghostGeo, ghostMat);
+    ghostLine.frustumCulled = false;
     scene.add(ghostLine);
 
+    const slingPositions = new Float32Array(MAX_SLING_STEPS * 3);
+    const slingPosAttr = new THREE.BufferAttribute(slingPositions, 3);
+    slingPosAttr.setUsage(THREE.DynamicDrawUsage);
     const slingGeo = new THREE.BufferGeometry();
+    slingGeo.setAttribute('position', slingPosAttr);
+    slingGeo.setDrawRange(0, 0);
     const slingMat = new THREE.LineBasicMaterial({
       color: 0xf43f5e,
       transparent: true,
       opacity: 0.9,
     });
     const slingLine = new THREE.Line(slingGeo, slingMat);
+    slingLine.frustumCulled = false;
     scene.add(slingLine);
 
     // Dictionary of active 3D Celestial Body Meshes & Overlay Rings
     const bodyMeshes = new Map<string, BodyMeshRecord>();
     const hzMeshes = new Map<string, { group: THREE.Group; inner: number; outer: number }>();
-    const rocheRingGeo = new THREE.RingGeometry(0.97, 1.03, 72);
+    const ringSegs = isMobileViewport ? 36 : 64;
+    const hzRingSegs = isMobileViewport ? 48 : 84;
+    const rocheRingGeo = new THREE.RingGeometry(0.97, 1.03, isMobileViewport ? 36 : 72);
     rocheRingGeo.rotateX(-Math.PI / 2);
     const rocheRingMat = new THREE.MeshBasicMaterial({
       color: 0xf43f5e,
@@ -659,9 +681,38 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     const rocheRingMesh = new THREE.Mesh(rocheRingGeo, rocheRingMat);
     rocheRingMesh.visible = false;
     scene.add(rocheRingMesh);
-    const sphereGeo = new THREE.SphereGeometry(1, 48, 36);
+    const sphereGeo = isMobileViewport
+      ? new THREE.SphereGeometry(1, 24, 18)
+      : new THREE.SphereGeometry(1, 48, 36);
     const glowTex = getGlowSpriteTexture();
     const ringTex = getPlanetaryRingTexture();
+
+    // Dispose unique geometries & materials without touching shared sphereGeo or cached textures
+    const disposeObjectResources = (obj: THREE.Object3D, skipGeo?: THREE.BufferGeometry) => {
+      const disposedGeos = new Set<THREE.BufferGeometry>();
+      const disposedMats = new Set<THREE.Material>();
+      obj.traverse((child) => {
+        const meshLike = child as THREE.Mesh | THREE.Line | THREE.Points | THREE.Sprite;
+        const geo = (meshLike as THREE.Mesh).geometry;
+        if (geo && geo !== skipGeo && !disposedGeos.has(geo)) {
+          disposedGeos.add(geo);
+          geo.dispose();
+        }
+        const mat = (meshLike as THREE.Mesh).material;
+        if (!mat) return;
+        if (Array.isArray(mat)) {
+          for (const m of mat) {
+            if (!disposedMats.has(m)) {
+              disposedMats.add(m);
+              m.dispose();
+            }
+          }
+        } else if (!disposedMats.has(mat)) {
+          disposedMats.add(mat);
+          mat.dispose();
+        }
+      });
+    };
 
     // Helper to build a 3D mesh hierarchy for a CelestialBodyData
     const createBodyMesh = (b: CelestialBodyData): BodyMeshRecord => {
@@ -708,7 +759,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         sphereMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
 
         // Tilted Relativistic Accretion Disk
-        const diskGeo = new THREE.RingGeometry(1.35, 4.2, 64);
+        const diskGeo = new THREE.RingGeometry(1.35, 4.2, ringSegs);
         diskGeo.rotateX(-Math.PI * 0.38);
         const diskMat = new THREE.MeshBasicMaterial({
           map: ringTex,
@@ -840,16 +891,17 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         const isEarth = b.id.toLowerCase().includes('earth') || b.color === '#38bdf8';
         const isGas = b.type === 'gas_giant';
 
-        sphereMat = new THREE.MeshStandardMaterial({
+        const stdParams: THREE.MeshStandardMaterialParameters = {
           map: texBundle.map,
-          bumpMap: texBundle.bumpMap,
           bumpScale: isGas ? 0.04 : 0.18,
           roughness: isEarth ? 0.55 : isGas ? 0.65 : 0.85,
           metalness: isEarth ? 0.12 : 0.04,
           emissive: isEarth ? new THREE.Color(0xffb74d) : new THREE.Color(b.color),
-          emissiveMap: texBundle.emissiveMap,
           emissiveIntensity: isEarth ? 0.65 : 0.06,
-        });
+        };
+        if (texBundle.bumpMap) stdParams.bumpMap = texBundle.bumpMap;
+        if (texBundle.emissiveMap) stdParams.emissiveMap = texBundle.emissiveMap;
+        sphereMat = new THREE.MeshStandardMaterial(stdParams);
 
         // Rotating 3D Cloud Layer for Earth-like worlds
         if (texBundle.cloudsMap) {
@@ -886,27 +938,35 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       sphere.rotation.z = 0.32;
       group.add(sphere);
 
-      // Orbit Trail 3D Line
+      // Orbit Trail 3D Line (pre-allocated Float32Array)
+      const trailPositions = new Float32Array(MAX_TRAIL * 3);
+      const trailPosAttr = new THREE.BufferAttribute(trailPositions, 3);
+      trailPosAttr.setUsage(THREE.DynamicDrawUsage);
       const trailGeo = new THREE.BufferGeometry();
+      trailGeo.setAttribute('position', trailPosAttr);
+      trailGeo.setDrawRange(0, 0);
       const trailMat = new THREE.LineBasicMaterial({
         color: new THREE.Color(b.color),
         transparent: true,
         opacity: 0.6,
       });
       const trailLine = new THREE.Line(trailGeo, trailMat);
+      trailLine.frustumCulled = false;
       scene.add(trailLine);
 
-      // Vertical Plumb Line connecting planet down to its 3D spacetime gravity well
-      const plumbGeo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0),
-        new THREE.Vector3(0, -5, 0),
-      ]);
+      // Vertical Plumb Line connecting planet down to its 3D spacetime gravity well (pre-allocated)
+      const plumbPositions = new Float32Array(6);
+      const plumbPosAttr = new THREE.BufferAttribute(plumbPositions, 3);
+      plumbPosAttr.setUsage(THREE.DynamicDrawUsage);
+      const plumbGeo = new THREE.BufferGeometry();
+      plumbGeo.setAttribute('position', plumbPosAttr);
       const plumbMat = new THREE.LineBasicMaterial({
         color: new THREE.Color(b.color),
         transparent: true,
         opacity: 0.35,
       });
       const plumbLine = new THREE.Line(plumbGeo, plumbMat);
+      plumbLine.frustumCulled = false;
       scene.add(plumbLine);
 
       scene.add(group);
@@ -922,7 +982,11 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         coronaSprite,
         pointLight,
         trailLine,
+        trailPositions,
+        trailPosAttr,
         plumbLine,
+        plumbPositions,
+        plumbPosAttr,
         lastRingState: false,
         bodyType: b.type,
       };
@@ -941,6 +1005,37 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     handleResize();
     window.addEventListener('resize', handleResize);
 
+    // Cache 2D HUD context & scratch projection objects once outside animate()
+    const hudCtx = hudCanvas.getContext('2d');
+    const tmpProjVec = new THREE.Vector3();
+    const tmpProjOut = { x: 0, y: 0, visible: false };
+    const labelWidthCache = new Map<string, number>();
+
+    // Scratch arrays & throttle state for spacetime grid & trajectory prediction
+    let frameCounter = 0;
+    const gridBodyX: number[] = [];
+    const gridBodyZ: number[] = [];
+    const gridBodyInvWSq: number[] = [];
+    const gridBodyStrength: number[] = [];
+    let lastGridHash = NaN;
+    let lastGhostBodyId: string | null = null;
+    let lastGhostHash = NaN;
+    let lastGhostCount = 0;
+    let lastSlingCount = 0;
+    let lastPeriX = 0;
+    let lastPeriZ = 0;
+    let lastPeriDist = 0;
+    let lastApoX = 0;
+    let lastApoZ = 0;
+    let lastApoDist = 0;
+    let lastHasApsides = false;
+    const ghostSteps = isMobileViewport ? 220 : 360;
+    const ghostThrottle = isMobileViewport ? 3 : 2;
+    const slingSteps = isMobileViewport ? 200 : 300;
+    const gridPosArr = gridGeo.attributes.position.array as Float32Array;
+    const gridColArr = gridGeo.attributes.color.array as Float32Array;
+    const gridVertCount = gridGeo.attributes.position.count;
+
     // Main 60 FPS Animation & Render Loop
     let animId: number;
     let lastTick = performance.now();
@@ -948,10 +1043,28 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     const animate = (now: number) => {
       const dt = Math.min(0.05, (now - lastTick) / 1000);
       lastTick = now;
+      frameCounter++;
 
       const currentBodies = bodiesRef.current;
       const isHero = heroScaleRef.current;
       const selectedId = selectedIdRef.current;
+
+      // Precompute active body gravity-well constants once per frame (zero cbrt inside vertex loop)
+      let activeWellCount = 0;
+      let gridStateHash = 0;
+      for (let k = 0; k < currentBodies.length; k++) {
+        const b = currentBodies[k];
+        if (b.isDestroyed) continue;
+        const w = Math.max(12.0, b.radius * 3.8);
+        const s = Math.min(58.0, Math.cbrt(b.mass) * 2.4);
+        gridBodyX[activeWellCount] = b.position.x;
+        gridBodyZ[activeWellCount] = b.position.y;
+        gridBodyInvWSq[activeWellCount] = 1.0 / (w * w);
+        gridBodyStrength[activeWellCount] = s;
+        gridStateHash += (b.position.x * 1.13 + b.position.y * 1.71 + s * 0.37) * (activeWellCount + 1);
+        activeWellCount++;
+      }
+      gridStateHash += activeWellCount * 100003;
 
       // A. Sync Celestial Body 3D Meshes
       const activeIds = new Set<string>();
@@ -994,7 +1107,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           rec.lastRingState = true;
           const innerNorm = Math.max(1.25, b.rings.innerRadius / Math.max(0.1, b.radius));
           const outerNorm = Math.max(2.2, b.rings.outerRadius / Math.max(0.1, b.radius));
-          const rGeo = new THREE.RingGeometry(innerNorm, outerNorm, 64);
+          const rGeo = new THREE.RingGeometry(innerNorm, outerNorm, ringSegs);
           // UV mapping for radial ring texture
           const pos = rGeo.attributes.position;
           const uvs = rGeo.attributes.uv;
@@ -1021,37 +1134,44 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           rec.group.add(rec.ringMesh);
         }
 
-        // Update 3D Trail Line
+        // Update 3D Trail Line (in-place, zero allocations)
         if (b.trail && b.trail.length > 1) {
-          const pts: THREE.Vector3[] = [];
-          for (let i = 0; i < b.trail.length; i++) {
-            pts.push(new THREE.Vector3(b.trail[i].x, 0, b.trail[i].y));
+          const count = Math.min(b.trail.length, MAX_TRAIL);
+          const startIdx = b.trail.length - count;
+          const arr = rec.trailPositions;
+          for (let i = 0; i < count; i++) {
+            const pt = b.trail[startIdx + i];
+            const o = i * 3;
+            arr[o] = pt.x;
+            arr[o + 1] = 0;
+            arr[o + 2] = pt.y;
           }
-          rec.trailLine.geometry.dispose();
-          rec.trailLine.geometry = new THREE.BufferGeometry().setFromPoints(pts);
+          rec.trailLine.geometry.setDrawRange(0, count);
+          rec.trailPosAttr.needsUpdate = true;
           rec.trailLine.visible = true;
         } else {
           rec.trailLine.visible = false;
         }
 
-        // Update Vertical Gravity Funnel Plumb Line
+        // Update Vertical Gravity Funnel Plumb Line (in-place, using precomputed well constants)
         if (showGridRef.current) {
           let localWell = 0;
-          for (const other of currentBodies) {
-            if (other.isDestroyed) continue;
-            const dx = b.position.x - other.position.x;
-            const dz = b.position.y - other.position.y;
-            const d2 = dx * dx + dz * dz;
-            const wellWidth = Math.max(12.0, other.radius * 3.8);
-            const strength = Math.min(58.0, Math.cbrt(other.mass) * 2.4);
-            localWell += strength / (1.0 + d2 / (wellWidth * wellWidth));
+          const bx = b.position.x;
+          const bz = b.position.y;
+          for (let k = 0; k < activeWellCount; k++) {
+            const dx = bx - gridBodyX[k];
+            const dz = bz - gridBodyZ[k];
+            localWell += gridBodyStrength[k] / (1.0 + (dx * dx + dz * dz) * gridBodyInvWSq[k]);
           }
           const wellY = -14.0 - localWell;
-          rec.plumbLine.geometry.dispose();
-          rec.plumbLine.geometry = new THREE.BufferGeometry().setFromPoints([
-            new THREE.Vector3(b.position.x, 0, b.position.y),
-            new THREE.Vector3(b.position.x, wellY, b.position.y),
-          ]);
+          const pArr = rec.plumbPositions;
+          pArr[0] = bx;
+          pArr[1] = 0;
+          pArr[2] = bz;
+          pArr[3] = bx;
+          pArr[4] = wellY;
+          pArr[5] = bz;
+          rec.plumbPosAttr.needsUpdate = true;
           rec.plumbLine.visible = true;
         } else {
           rec.plumbLine.visible = false;
@@ -1064,6 +1184,9 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           scene.remove(rec.group);
           scene.remove(rec.trailLine);
           scene.remove(rec.plumbLine);
+          disposeObjectResources(rec.group, sphereGeo);
+          disposeObjectResources(rec.trailLine);
+          disposeObjectResources(rec.plumbLine);
           bodyMeshes.delete(id);
         }
       }
@@ -1071,56 +1194,60 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       // B. Deform 3D Spacetime Curvature Funnel Grid with Localized Heatmap Funnels
       spacetimeGroup.visible = showGridRef.current;
       if (showGridRef.current) {
-        const posAttr = gridGeo.attributes.position as THREE.BufferAttribute;
-        const colAttr = gridGeo.attributes.color as THREE.BufferAttribute;
+        const shouldUpdateGrid =
+          gridStateHash !== lastGridHash &&
+          (!isMobileViewport || isNaN(lastGridHash) || frameCounter % 2 === 0);
 
-        for (let i = 0; i < posAttr.count; i++) {
-          const gx = posAttr.getX(i);
-          const gz = posAttr.getZ(i);
+        if (shouldUpdateGrid) {
+          lastGridHash = gridStateHash;
+          const posAttr = gridGeo.attributes.position as THREE.BufferAttribute;
+          const colAttr = gridGeo.attributes.color as THREE.BufferAttribute;
 
-          let wellDepression = 0;
-          for (let bIdx = 0; bIdx < currentBodies.length; bIdx++) {
-            const body = currentBodies[bIdx];
-            if (body.isDestroyed) continue;
-            const dx = gx - body.position.x;
-            const dz = gz - body.position.y;
-            const d2 = dx * dx + dz * dz;
-            const wellWidth = Math.max(12.0, body.radius * 3.8);
-            const strength = Math.min(58.0, Math.cbrt(body.mass) * 2.4);
-            wellDepression += strength / (1.0 + d2 / (wellWidth * wellWidth));
+          for (let i = 0; i < gridVertCount; i++) {
+            const o = i * 3;
+            const gx = gridPosArr[o];
+            const gz = gridPosArr[o + 2];
+
+            let wellDepression = 0;
+            for (let k = 0; k < activeWellCount; k++) {
+              const dx = gx - gridBodyX[k];
+              const dz = gz - gridBodyZ[k];
+              wellDepression += gridBodyStrength[k] / (1.0 + (dx * dx + dz * dz) * gridBodyInvWSq[k]);
+            }
+
+            // Base grid sits at Y = -14 so it never slices through planets/rings
+            gridPosArr[o + 1] = -14.0 - wellDepression;
+
+            // Heatmap intensity (0 = flat space, 1 = deep funnel throat)
+            const intensity = wellDepression > 36.0 ? 1.0 : wellDepression * 0.027777778;
+            let r: number;
+            let g: number;
+            let bCol: number;
+
+            if (intensity < 0.35) {
+              const t = intensity / 0.35;
+              r = 0.04;
+              g = 0.32 + t * 0.62;
+              bCol = 0.62 + t * 0.38;
+            } else if (intensity < 0.7) {
+              const t = (intensity - 0.35) / 0.35;
+              r = t * 0.58;
+              g = 0.94 - t * 0.56;
+              bCol = 1.0 - t * 0.04;
+            } else {
+              const t = (intensity - 0.7) / 0.3;
+              r = 0.58 + t * 0.42;
+              g = 0.38 + t * 0.32;
+              bCol = 0.96 - t * 0.82;
+            }
+
+            gridColArr[o] = r;
+            gridColArr[o + 1] = g;
+            gridColArr[o + 2] = bCol;
           }
-
-          // Base grid sits at Y = -14 so it never slices through planets/rings
-          const depthY = -14.0 - wellDepression;
-          posAttr.setY(i, depthY);
-
-          // Heatmap intensity (0 = flat space, 1 = deep funnel throat)
-          const intensity = Math.min(1.0, wellDepression / 36.0);
-          let r = 0.04;
-          let g = 0.32;
-          let bCol = 0.62;
-
-          if (intensity < 0.35) {
-            const t = intensity / 0.35;
-            r = 0.04;
-            g = 0.32 + t * 0.62;
-            bCol = 0.62 + t * 0.38;
-          } else if (intensity < 0.7) {
-            const t = (intensity - 0.35) / 0.35;
-            r = t * 0.58;
-            g = 0.94 - t * 0.56;
-            bCol = 1.0 - t * 0.04;
-          } else {
-            const t = (intensity - 0.7) / 0.3;
-            r = 0.58 + t * 0.42;
-            g = 0.38 + t * 0.32;
-            bCol = 0.96 - t * 0.82;
-          }
-
-          colAttr.setXYZ(i, r, g, bCol);
+          posAttr.needsUpdate = true;
+          colAttr.needsUpdate = true;
         }
-        posAttr.needsUpdate = true;
-        colAttr.needsUpdate = true;
       }
 
       // B2. Update 3D Goldilocks Habitable Zone Rings around Active Stars
@@ -1138,9 +1265,10 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           ) {
             if (existing) {
               scene.remove(existing.group);
+              disposeObjectResources(existing.group);
             }
             const hzGroup = new THREE.Group();
-            const annulusGeo = new THREE.RingGeometry(inner, outer, 84);
+            const annulusGeo = new THREE.RingGeometry(inner, outer, hzRingSegs);
             annulusGeo.rotateX(-Math.PI / 2);
             const annulusMat = new THREE.MeshBasicMaterial({
               color: 0x10b981,
@@ -1152,7 +1280,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
             });
             hzGroup.add(new THREE.Mesh(annulusGeo, annulusMat));
 
-            const innerBorderGeo = new THREE.RingGeometry(inner - 0.35, inner + 0.35, 84);
+            const innerBorderGeo = new THREE.RingGeometry(inner - 0.35, inner + 0.35, hzRingSegs);
             innerBorderGeo.rotateX(-Math.PI / 2);
             const innerBorderMat = new THREE.MeshBasicMaterial({
               color: 0xf59e0b,
@@ -1163,7 +1291,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
             });
             hzGroup.add(new THREE.Mesh(innerBorderGeo, innerBorderMat));
 
-            const outerBorderGeo = new THREE.RingGeometry(outer - 0.35, outer + 0.35, 84);
+            const outerBorderGeo = new THREE.RingGeometry(outer - 0.35, outer + 0.35, hzRingSegs);
             outerBorderGeo.rotateX(-Math.PI / 2);
             const outerBorderMat = new THREE.MeshBasicMaterial({
               color: 0x34d399,
@@ -1185,6 +1313,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       for (const [starId, hzRec] of hzMeshes.entries()) {
         if (!activeStarIds.has(starId)) {
           scene.remove(hzRec.group);
+          disposeObjectResources(hzRec.group);
           hzMeshes.delete(starId);
         }
       }
@@ -1229,6 +1358,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
 
         if (progress >= 1.0) {
           scene.remove(exp.group);
+          disposeObjectResources(exp.group);
           activeExplosionsRef.current.splice(i, 1);
           continue;
         }
@@ -1251,26 +1381,93 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         exp.flashLight.intensity = Math.max(0, (1.0 - progress * 2.0) * 8.0);
       }
 
-      // D. Update Forward Predicted Trajectory 3D Curve
-      let ghostPoints2D: Vector2D[] = [];
+      // D. Update Forward Predicted Trajectory 3D Curve (zero-allocation, throttled & cached)
       const selectedBody =
         currentBodies.find((b) => b.id === selectedId) || currentBodies[3] || currentBodies[1] || currentBodies[0];
 
       if (showTrajRef.current && selectedBody && !selectedBody.isDestroyed && currentBodies.length > 0) {
-        ghostPoints2D = engine.predictForwardTrajectory(selectedBody, currentBodies, 380, 0.045);
-        if (ghostPoints2D.length > 1) {
-          const pts3D = ghostPoints2D.map((pt) => new THREE.Vector3(pt.x, 0.2, pt.y));
-          ghostLine.geometry.dispose();
-          ghostLine.geometry = new THREE.BufferGeometry().setFromPoints(pts3D);
-          ghostLine.visible = true;
+        const ghostHash =
+          gridStateHash +
+          selectedBody.velocity.x * 3.17 +
+          selectedBody.velocity.y * 5.03;
+        const bodyChanged = selectedBody.id !== lastGhostBodyId;
+        const shouldRecomputeGhost =
+          bodyChanged ||
+          isNaN(lastGhostHash) ||
+          (ghostHash !== lastGhostHash && frameCounter % ghostThrottle === 0);
+
+        if (shouldRecomputeGhost) {
+          lastGhostBodyId = selectedBody.id;
+          lastGhostHash = ghostHash;
+          lastGhostCount = engine.predictForwardTrajectoryInto(
+            selectedBody,
+            currentBodies,
+            ghostPositions,
+            ghostSteps,
+            0.045,
+            0.2,
+            0
+          );
+          if (lastGhostCount > 1) {
+            ghostGeo.setDrawRange(0, lastGhostCount);
+            ghostPosAttr.needsUpdate = true;
+            ghostLine.visible = true;
+          } else {
+            ghostLine.visible = false;
+          }
+
+          if (
+            lastGhostCount > 2 &&
+            currentBodies.length > 1 &&
+            currentBodies[0].id !== selectedBody.id
+          ) {
+            const primX = currentBodies[0].position.x;
+            const primZ = currentBodies[0].position.y;
+            let minDistSq = Infinity;
+            let maxDistSq = -Infinity;
+            let pX = ghostPositions[0];
+            let pZ = ghostPositions[2];
+            let aX = ghostPositions[0];
+            let aZ = ghostPositions[2];
+            for (let i = 0; i < lastGhostCount; i++) {
+              const o = i * 3;
+              const px = ghostPositions[o];
+              const pz = ghostPositions[o + 2];
+              const dx = px - primX;
+              const dz = pz - primZ;
+              const dSq = dx * dx + dz * dz;
+              if (dSq < minDistSq) {
+                minDistSq = dSq;
+                pX = px;
+                pZ = pz;
+              }
+              if (dSq > maxDistSq) {
+                maxDistSq = dSq;
+                aX = px;
+                aZ = pz;
+              }
+            }
+            lastPeriX = pX;
+            lastPeriZ = pZ;
+            lastPeriDist = Math.sqrt(minDistSq);
+            lastApoX = aX;
+            lastApoZ = aZ;
+            lastApoDist = Math.sqrt(maxDistSq);
+            lastHasApsides = true;
+          } else {
+            lastHasApsides = false;
+          }
         } else {
-          ghostLine.visible = false;
+          ghostLine.visible = lastGhostCount > 1;
         }
       } else {
+        lastGhostCount = 0;
+        lastHasApsides = false;
+        lastGhostBodyId = null;
         ghostLine.visible = false;
       }
 
-      // E. Update Slingshot Live Predicted Trajectory in 3D
+      // E. Update Slingshot Live Predicted Trajectory in 3D (in-place, zero allocations)
       const pState = pointerStateRef.current;
       if (isSlingshotRef.current && pState.slingshotStartWorld && pState.slingshotCurrWorld) {
         const start = pState.slingshotStartWorld;
@@ -1285,7 +1482,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           type: 'terrestrial',
           mass: 1.0,
           radius: 1.2,
-          position: { ...start },
+          position: { x: start.x, y: start.y },
           velocity: vel,
           color: '#00f0ff',
           trail: [],
@@ -1295,14 +1492,21 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           spinSpeed: 0,
           isDestroyed: false,
         };
-        const previewPts = engine.predictForwardTrajectory(tempBody, currentBodies, 300, 0.045);
-        const pts3D = [
-          new THREE.Vector3(start.x, 0.4, start.y),
-          ...previewPts.map((p) => new THREE.Vector3(p.x, 0.4, p.y)),
-        ];
-        slingLine.geometry.dispose();
-        slingLine.geometry = new THREE.BufferGeometry().setFromPoints(pts3D);
-        slingLine.visible = true;
+        slingPositions[0] = start.x;
+        slingPositions[1] = 0.4;
+        slingPositions[2] = start.y;
+        lastSlingCount = engine.predictForwardTrajectoryInto(
+          tempBody,
+          currentBodies,
+          slingPositions,
+          slingSteps,
+          0.045,
+          0.4,
+          1
+        );
+        slingGeo.setDrawRange(0, lastSlingCount);
+        slingPosAttr.needsUpdate = true;
+        slingLine.visible = lastSlingCount > 1;
       } else {
         slingLine.visible = false;
       }
@@ -1335,8 +1539,8 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       // Render 3D WebGL Scene
       renderer.render(scene, camera);
 
-      // G. Render Projected 2D Tactical HUD Overlay
-      const ctx = hudCanvas.getContext('2d');
+      // G. Render Projected 2D Tactical HUD Overlay (cached context & scratch vector)
+      const ctx = hudCtx;
       if (ctx) {
         const w = hudCanvas.width;
         const h = hudCanvas.height;
@@ -1347,71 +1551,53 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
           return;
         }
 
-        // Project 3D world point to 2D screen pixel
+        // Project 3D world point to 2D screen pixel using scratch vector
         const project3D = (wx: number, wy: number, wz: number) => {
-          const v = new THREE.Vector3(wx, wy, wz);
-          v.project(camera);
-          return {
-            x: (v.x * 0.5 + 0.5) * w,
-            y: (-(v.y * 0.5) + 0.5) * h,
-            visible: v.z < 1.0,
-          };
+          tmpProjVec.set(wx, wy, wz);
+          tmpProjVec.project(camera);
+          tmpProjOut.x = (tmpProjVec.x * 0.5 + 0.5) * w;
+          tmpProjOut.y = (-(tmpProjVec.y * 0.5) + 0.5) * h;
+          tmpProjOut.visible = tmpProjVec.z < 1.0;
+          return tmpProjOut;
         };
 
-        // 1. Periapsis (Pe) & Apoapsis (Ap) Markers along Forward Trajectory
-        if (
-          showTrajRef.current &&
-          ghostPoints2D.length > 2 &&
-          selectedBody &&
-          currentBodies.length > 1 &&
-          currentBodies[0].id !== selectedBody.id
-        ) {
-          const primary = currentBodies[0];
-          let minDist = Infinity;
-          let maxDist = -Infinity;
-          let periPt = ghostPoints2D[0];
-          let apoPt = ghostPoints2D[0];
-
-          for (const pt of ghostPoints2D) {
-            const d = Math.hypot(pt.x - primary.position.x, pt.y - primary.position.y);
-            if (d < minDist) {
-              minDist = d;
-              periPt = pt;
-            }
-            if (d > maxDist) {
-              maxDist = d;
-              apoPt = pt;
-            }
-          }
-
-          const pScr = project3D(periPt.x, 0, periPt.y);
+        // 1. Periapsis (Pe) & Apoapsis (Ap) Markers along Forward Trajectory (using cached values)
+        if (showTrajRef.current && lastHasApsides) {
+          const pScr = project3D(lastPeriX, 0, lastPeriZ);
           if (pScr.visible) {
             ctx.fillStyle = '#22c55e';
             ctx.beginPath();
             ctx.arc(pScr.x, pScr.y, 4.5, 0, Math.PI * 2);
             ctx.fill();
             ctx.font = 'bold 10px JetBrains Mono';
-            ctx.fillText(`Pe (${minDist.toFixed(0)} AU)`, pScr.x + 7, pScr.y + 3);
+            ctx.fillText(`Pe (${lastPeriDist.toFixed(0)} AU)`, pScr.x + 7, pScr.y + 3);
           }
 
-          const aScr = project3D(apoPt.x, 0, apoPt.y);
+          const aScr = project3D(lastApoX, 0, lastApoZ);
           if (aScr.visible) {
             ctx.fillStyle = '#f43f5e';
             ctx.beginPath();
             ctx.arc(aScr.x, aScr.y, 4.5, 0, Math.PI * 2);
             ctx.fill();
             ctx.font = 'bold 10px JetBrains Mono';
-            ctx.fillText(`Ap (${maxDist.toFixed(0)} AU)`, aScr.x + 7, aScr.y + 3);
+            ctx.fillText(`Ap (${lastApoDist.toFixed(0)} AU)`, aScr.x + 7, aScr.y + 3);
           }
         }
 
         // 2. Planet Labels, Selection Reticles & Velocity Vectors
-        for (const b of currentBodies) {
+        for (let bIdx = 0; bIdx < currentBodies.length; bIdx++) {
+          const b = currentBodies[bIdx];
           if (b.isDestroyed) continue;
           const vRad = getVisualRadius(b, isHero);
           const scr = project3D(b.position.x, vRad * 1.15, b.position.y);
+          if (!scr.visible) continue;
+          const scrX = scr.x;
+          const scrY = scr.y;
+
           const centerScr = project3D(b.position.x, 0, b.position.y);
-          if (!scr.visible || !centerScr.visible) continue;
+          if (!centerScr.visible) continue;
+          const centerX = centerScr.x;
+          const centerY = centerScr.y;
 
           // Velocity Vector Arrow
           if (showVelRef.current) {
@@ -1424,7 +1610,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
               ctx.strokeStyle = '#22c55e';
               ctx.lineWidth = 2;
               ctx.beginPath();
-              ctx.moveTo(centerScr.x, centerScr.y);
+              ctx.moveTo(centerX, centerY);
               ctx.lineTo(vEnd.x, vEnd.y);
               ctx.stroke();
             }
@@ -1438,17 +1624,23 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
             ctx.lineWidth = 1.8;
             ctx.setLineDash([5, 4]);
             ctx.beginPath();
-            ctx.arc(centerScr.x, centerScr.y, 24, 0, Math.PI * 2);
+            ctx.arc(centerX, centerY, 24, 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
           }
 
-          // Crisp Floating Pill Label
+          // Crisp Floating Pill Label (cached measureText width)
           const labelText = b.name;
           ctx.font = isSel ? 'bold 12px Space Grotesk' : '500 11px Space Grotesk';
-          const textW = ctx.measureText(labelText).width;
-          const pillX = scr.x - textW / 2 - 8;
-          const pillY = scr.y - 22;
+          const cacheKey = isSel ? `b:${labelText}` : `n:${labelText}`;
+          let textW = labelWidthCache.get(cacheKey);
+          if (textW === undefined) {
+            textW = ctx.measureText(labelText).width;
+            if (labelWidthCache.size > 128) labelWidthCache.clear();
+            labelWidthCache.set(cacheKey, textW);
+          }
+          const pillX = scrX - textW / 2 - 8;
+          const pillY = scrY - 22;
 
           ctx.fillStyle = isSel ? 'rgba(8, 51, 68, 0.88)' : 'rgba(2, 6, 23, 0.72)';
           ctx.strokeStyle = isSel ? '#00f0ff' : 'rgba(148, 163, 184, 0.3)';
@@ -1471,26 +1663,29 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         // 3. Slingshot Aim Vector HUD
         if (isSlingshotRef.current && pState.slingshotStartWorld && pState.slingshotCurrWorld) {
           const sStart = project3D(pState.slingshotStartWorld.x, 0, pState.slingshotStartWorld.y);
+          const sStartX = sStart.x;
+          const sStartY = sStart.y;
+          const sStartVis = sStart.visible;
           const sCurr = project3D(pState.slingshotCurrWorld.x, 0, pState.slingshotCurrWorld.y);
 
-          if (sStart.visible && sCurr.visible) {
+          if (sStartVis && sCurr.visible) {
             // Pull-back line
             ctx.strokeStyle = '#f43f5e';
             ctx.lineWidth = 2.2;
             ctx.setLineDash([5, 4]);
             ctx.beginPath();
-            ctx.moveTo(sStart.x, sStart.y);
+            ctx.moveTo(sStartX, sStartY);
             ctx.lineTo(sCurr.x, sCurr.y);
             ctx.stroke();
             ctx.setLineDash([]);
 
             // Launch direction arrow
-            const launchX = sStart.x + (sStart.x - sCurr.x);
-            const launchY = sStart.y + (sStart.y - sCurr.y);
+            const launchX = sStartX + (sStartX - sCurr.x);
+            const launchY = sStartY + (sStartY - sCurr.y);
             ctx.strokeStyle = '#00f0ff';
             ctx.lineWidth = 2.8;
             ctx.beginPath();
-            ctx.moveTo(sStart.x, sStart.y);
+            ctx.moveTo(sStartX, sStartY);
             ctx.lineTo(launchX, launchY);
             ctx.stroke();
 
@@ -1504,13 +1699,13 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
             ctx.strokeStyle = '#00f0ff';
             ctx.lineWidth = 1.2;
             ctx.beginPath();
-            ctx.roundRect(sStart.x + 12, sStart.y - 28, 118, 22, 6);
+            ctx.roundRect(sStartX + 12, sStartY - 28, 118, 22, 6);
             ctx.fill();
             ctx.stroke();
 
             ctx.fillStyle = '#00f0ff';
             ctx.font = 'bold 11px JetBrains Mono';
-            ctx.fillText(`v = ${speedVal.toFixed(1)} km/s`, sStart.x + 20, sStart.y - 13);
+            ctx.fillText(`v = ${speedVal.toFixed(1)} km/s`, sStartX + 20, sStartY - 13);
           }
         }
       }
@@ -1523,6 +1718,38 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
     return () => {
       window.removeEventListener('resize', handleResize);
       cancelAnimationFrame(animId);
+
+      for (const rec of bodyMeshes.values()) {
+        disposeObjectResources(rec.group, sphereGeo);
+        disposeObjectResources(rec.trailLine);
+        disposeObjectResources(rec.plumbLine);
+      }
+      bodyMeshes.clear();
+
+      for (const hzRec of hzMeshes.values()) {
+        disposeObjectResources(hzRec.group);
+      }
+      hzMeshes.clear();
+
+      for (const exp of activeExplosionsRef.current) {
+        scene.remove(exp.group);
+        disposeObjectResources(exp.group);
+      }
+      activeExplosionsRef.current = [];
+
+      starGeo.dispose();
+      starMat.dispose();
+      gridGeo.dispose();
+      gridSurfaceMat.dispose();
+      gridWireMat.dispose();
+      ghostGeo.dispose();
+      ghostMat.dispose();
+      slingGeo.dispose();
+      slingMat.dispose();
+      rocheRingGeo.dispose();
+      rocheRingMat.dispose();
+      sphereGeo.dispose();
+
       renderer.dispose();
     };
   }, [engine, getVisualRadius]);
@@ -1754,6 +1981,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
 
   return (
     <div
+      data-tour="canvas-area"
       className={`relative w-full h-full overflow-hidden select-none touch-none ${
         isSlingshotActive ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
       }`}
@@ -1776,7 +2004,7 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
 
       {/* 3. Slingshot Active Banner */}
       {isSlingshotActive && !hideBottomDock && (
-        <div className="absolute bottom-[6.75rem] lg:bottom-auto lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/92 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] backdrop-blur-md">
+        <div className="absolute bottom-[6.75rem] lg:bottom-auto lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/95 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] lg:backdrop-blur-md">
           <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 animate-spin shrink-0" aria-hidden="true" />
           <span className="text-[11px] sm:text-xs font-semibold text-cyan-100 text-center">
             3D Slingshot Mode: Drag anywhere on the 3D grid to aim &amp; launch!
@@ -1787,7 +2015,8 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       {/* 3b. Floating Right-Side Touch Zoom & Pan Controls (Easy 1-Thumb Mobile Control) */}
       {!hideBottomDock && (
         <div
-          className="absolute right-2.5 bottom-32 sm:bottom-24 z-20 flex flex-col gap-1.5 bg-slate-950/85 border border-slate-800/90 p-1.5 rounded-2xl shadow-xl"
+          data-tour="zoom-pan"
+          className="absolute right-2.5 bottom-48 sm:bottom-40 lg:bottom-24 z-20 flex flex-col gap-1.5 bg-slate-950/85 border border-slate-800/90 p-1.5 rounded-2xl shadow-xl"
           onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -1834,17 +2063,18 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       {/* 4. Bottom-Center 3D Camera & Quick Planet Follow Dock */}
       {!hideBottomDock && (
       <div
-        className="absolute bottom-2 left-2 right-2 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto lg:max-w-[calc(100vw-35rem)] z-20 flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom-inset"
+        className="absolute bottom-[66px] lg:bottom-2 left-2 right-2 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto lg:max-w-[calc(100vw-35rem)] z-20 flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom-inset"
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
         {/* Quick Planet Selector & Camera Lock Strip */}
         {bodies.length > 0 && (
           <div
+            data-tour="bodies-strip"
             role="region"
             aria-label="Celestial bodies quick selector"
             tabIndex={0}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto touch-pan-x no-scrollbar w-full lg:w-auto max-w-full"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto touch-pan-x no-scrollbar w-full lg:w-auto max-w-full"
           >
             <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5 flex items-center gap-1 shrink-0">
               <Focus className="w-3 h-3 text-cyan-400" aria-hidden="true" /> Bodies:
@@ -1891,7 +2121,10 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
         )}
 
         {/* 3D Camera Angles & Scale Controls */}
-        <div className="flex flex-wrap items-center justify-center gap-1 px-2 sm:px-3 py-1.5 bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl text-[11px] sm:text-xs w-full lg:w-auto">
+        <div
+          data-tour="camera-presets"
+          className="flex flex-wrap items-center justify-center gap-1 px-2 sm:px-3 py-1.5 bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl text-[11px] sm:text-xs w-full lg:w-auto"
+        >
           <span className="hidden sm:flex text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-1 items-center gap-1 shrink-0">
             <Camera className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> 3D View:
           </span>
@@ -1990,6 +2223,6 @@ export const SpacetimeCanvas = forwardRef<SpacetimeCanvasHandle, SpacetimeCanvas
       )}
     </div>
   );
-});
+}));
 
 SpacetimeCanvas.displayName = 'SpacetimeCanvas';

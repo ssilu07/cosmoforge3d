@@ -3,7 +3,7 @@
 // Conforms to User Specification: Real 3D Icons & Tactile Mobile Touch Feedback
 // ============================================================================
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { BodyType } from '../types';
 import { Icon3D } from './Icon3D';
 import { Crosshair, Lock, MousePointerClick, X } from 'lucide-react';
@@ -29,6 +29,20 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
   onClose,
 }) => {
   const { isUnlocked } = useMonetization();
+  const [isDesktop, setIsDesktop] = useState<boolean>(
+    () => typeof window !== 'undefined' && window.innerWidth >= 1024
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  const iconsActive = isOpen || isDesktop;
   const celestialPresets: {
     type: BodyType;
     label: string;
@@ -65,16 +79,17 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
         <div
           onClick={onClose}
           aria-hidden="true"
-          className="fixed inset-0 z-30 bg-slate-950/65 backdrop-blur-[2px] lg:hidden"
+          className="fixed inset-0 z-30 bg-slate-950/75 lg:hidden"
         />
       )}
 
       <aside
         id="celestial-forge-drawer"
+        data-tour="forge-drawer"
         aria-label="Celestial Forge"
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        className={`fixed lg:absolute left-2 lg:left-3 top-2 bottom-2 lg:top-20 lg:bottom-3 z-40 lg:z-20 flex flex-col justify-between w-[min(17.5rem,82dvw)] lg:w-64 bg-slate-950/95 lg:bg-slate-950/85 backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 shadow-2xl overflow-y-auto overscroll-contain transition-transform duration-200 ease-out safe-top-inset safe-bottom-inset ${
+        className={`fixed lg:absolute left-2 lg:left-3 top-2 bottom-2 lg:top-20 lg:bottom-3 z-40 lg:z-20 flex flex-col justify-between w-[min(17.5rem,82dvw)] lg:w-64 bg-slate-950/95 lg:bg-slate-950/85 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 shadow-2xl overflow-y-auto overscroll-contain transition-transform duration-200 ease-out safe-top-inset safe-bottom-inset ${
           isOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-[115%] pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
         }`}
       >
@@ -129,6 +144,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
                     sublabel={preset.sublabel}
                     color={preset.color}
                     isSelected={selectedPreset === preset.type}
+                    isActive={iconsActive}
                     onClick={() => {
                       onSelectPreset(preset.type);
                       if (!locked && onClose && window.innerWidth < 1024) {

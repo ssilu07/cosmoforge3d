@@ -15,6 +15,7 @@ import { RealMissionsOverlay } from './components/RealMissionsOverlay';
 import { GUIDED_LABS, GuidedLabsOverlay } from './components/GuidedLabsOverlay';
 import { DirectorDock } from './components/DirectorDock';
 import { ShareDialog } from './components/ShareDialog';
+import { OnboardingTour, ONBOARDING_STORAGE_KEY } from './components/OnboardingTour';
 import { PaywallModal } from './components/PaywallModal';
 import { SimulatedAdModal } from './components/SimulatedAdModal';
 import { useMonetization } from './monetization/MonetizationContext';
@@ -94,6 +95,14 @@ export const App: React.FC = () => {
   const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
   const [shareUrl, setShareUrl] = useState<string>('');
   const [snapshotDataUrl, setSnapshotDataUrl] = useState<string | null>(null);
+
+  // Interactive First-Time Onboarding Walkthrough State
+  const [isTourOpen, setIsTourOpen] = useState<boolean>(false);
+  const tourAutoTimerRef = useRef<number | null>(null);
+  const isShareOpenRef = useRef<boolean>(isShareOpen);
+  isShareOpenRef.current = isShareOpen;
+  const isDirectorModeRef = useRef<boolean>(isDirectorMode);
+  isDirectorModeRef.current = isDirectorMode;
 
   const canvasHandleRef = useRef<SpacetimeCanvasHandle>(null);
   const recorderRef = useRef<{ mediaRecorder: MediaRecorder; stopStream: () => void } | null>(null);
@@ -269,11 +278,29 @@ export const App: React.FC = () => {
         triggerEventToast('🌌 Loaded shared universe from link!');
       } else {
         initSolarSystem();
+        // Auto-launch first-time onboarding walkthrough after 600ms
+        try {
+          const alreadyDone = window.localStorage.getItem(ONBOARDING_STORAGE_KEY);
+          if (!alreadyDone) {
+            tourAutoTimerRef.current = window.setTimeout(() => {
+              if (!cancelled && !isShareOpenRef.current && !isDirectorModeRef.current) {
+                setIsDrawerOpen(false);
+                setIsTourOpen(true);
+              }
+            }, 600);
+          }
+        } catch {
+          // Ignore storage access errors
+        }
       }
     })();
 
     return () => {
       cancelled = true;
+      if (tourAutoTimerRef.current !== null) {
+        window.clearTimeout(tourAutoTimerRef.current);
+        tourAutoTimerRef.current = null;
+      }
     };
   }, [audio]);
 
@@ -306,10 +333,10 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isShareOpen, isDirectorMode, requireAccess]);
 
-  // Suppress banner ads cleanly while in Director Mode or Share Dialog
+  // Suppress banner ads cleanly while in Director Mode, Share Dialog, Onboarding Tour, or Mobile Forge Drawer
   useEffect(() => {
-    setBannerSuppressed(isDirectorMode || isShareOpen);
-  }, [isDirectorMode, isShareOpen, setBannerSuppressed]);
+    setBannerSuppressed(isDirectorMode || isShareOpen || isTourOpen || isDrawerOpen);
+  }, [isDirectorMode, isShareOpen, isTourOpen, isDrawerOpen, setBannerSuppressed]);
 
   // Handle Mode Change
   const handleModeChange = (newMode: WorkbenchMode) => {
@@ -365,8 +392,8 @@ export const App: React.FC = () => {
     }
   };
 
-  // Slingshot Launch Handler
-  const handleSlingshotLaunch = (pos: Vector2D, vel: Vector2D) => {
+  // Slingshot Launch Handler (stabilized with useCallback for React.memo(SpacetimeCanvas))
+  const handleSlingshotLaunch = useCallback((pos: Vector2D, vel: Vector2D) => {
     let mass = 1.0;
     let radius = 1.2;
     let color = '#38bdf8';
@@ -434,38 +461,42 @@ export const App: React.FC = () => {
     }
 
     const id = `body_${Date.now()}`;
-    const newBody: CelestialBodyData = {
-      id,
-      name: `${selectedPreset.replace('_', ' ').toUpperCase()}-${bodies.length + 1}`,
-      type: selectedPreset,
-      mass,
-      radius,
-      position: { x: pos.x, y: pos.y },
-      velocity: { x: vel.x, y: vel.y },
-      color,
-      trail: [],
-      temperature: temp,
-      coreFuel: fuel,
-      spinAngle: 0,
-      spinSpeed: selectedPreset === 'pulsar' ? 12.0 : 0.45,
-      isDestroyed: false,
-      rings:
-        selectedPreset === 'gas_giant'
-          ? {
-              innerRadius: radius * 1.4,
-              outerRadius: radius * 2.5,
-              color: '#fde047',
-            }
-          : undefined,
-    };
-
-    setBodies((prev) => [...prev, newBody]);
+    const labelPrefix = selectedPreset.replace('_', ' ').toUpperCase();
+    let launchedName = labelPrefix;
+    setBodies((prev) => {
+      launchedName = `${labelPrefix}-${prev.length + 1}`;
+      const newBody: CelestialBodyData = {
+        id,
+        name: launchedName,
+        type: selectedPreset,
+        mass,
+        radius,
+        position: { x: pos.x, y: pos.y },
+        velocity: { x: vel.x, y: vel.y },
+        color,
+        trail: [],
+        temperature: temp,
+        coreFuel: fuel,
+        spinAngle: 0,
+        spinSpeed: selectedPreset === 'pulsar' ? 12.0 : 0.45,
+        isDestroyed: false,
+        rings:
+          selectedPreset === 'gas_giant'
+            ? {
+                innerRadius: radius * 1.4,
+                outerRadius: radius * 2.5,
+                color: '#fde047',
+              }
+            : undefined,
+      };
+      return [...prev, newBody];
+    });
     if (!isMobile || mode !== 'puzzles') {
       setSelectedBodyId(id);
     }
     audio.playLaunchBurst();
-    triggerEventToast(`🚀 Launched ${newBody.name} into 3D Spacetime!`);
-  };
+    triggerEventToast(`🚀 Launched ${launchedName} into 3D Spacetime!`);
+  }, [selectedPreset, isMobile, mode, audio, triggerEventToast]);
 
   // Interactive Orbital Thrusters (Absolute or Relative-to-Target Δv Burns)
   const handleAdjustVelocity = useCallback(
@@ -782,7 +813,7 @@ export const App: React.FC = () => {
   }, []);
 
   // Selected Body & Attractor Data
-  const activeBodies = bodies.filter((b) => !b.isDestroyed);
+  const activeBodies = useMemo(() => bodies.filter((b) => !b.isDestroyed), [bodies]);
   const selectedBody = activeBodies.find((b) => b.id === selectedBodyId) || null;
   const dominantAttractor = activeBodies[0] || null;
 
@@ -966,8 +997,8 @@ export const App: React.FC = () => {
       />
 
       {/* Live Cosmic Event Toast Notification */}
-      {eventToast && !isDirectorMode && (
-        <div className="absolute top-[6.25rem] lg:top-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/92 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)] backdrop-blur-md">
+      {eventToast && !isDirectorMode && !isTourOpen && (
+        <div className="absolute top-[7.75rem] lg:top-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/95 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)]">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
           <span className="truncate">{eventToast}</span>
         </div>
@@ -1011,6 +1042,10 @@ export const App: React.FC = () => {
               });
             }}
             onOpenShare={handleOpenShare}
+            onStartTour={() => {
+              setIsDrawerOpen(false);
+              setIsTourOpen(true);
+            }}
             isDrawerOpen={isDrawerOpen}
             onToggleDrawer={() => setIsDrawerOpen((prev) => !prev)}
           />
@@ -1162,7 +1197,17 @@ export const App: React.FC = () => {
         }}
       />
 
-      {/* 5. Monetization Modals: Pro Paywall & Web-Only Ad Preview */}
+      {/* 5. Game-Style First-Time Onboarding Walkthrough */}
+      <OnboardingTour
+        isOpen={isTourOpen && !isShareOpen && !isDirectorMode}
+        onComplete={() => {
+          setIsTourOpen(false);
+          triggerEventToast("🚀 You're ready! Tap Forge or swipe to bend spacetime.");
+        }}
+        onSkip={() => setIsTourOpen(false)}
+      />
+
+      {/* 6. Monetization Modals: Pro Paywall & Web-Only Ad Preview */}
       <PaywallModal />
       <SimulatedAdModal />
     </div>

@@ -13,30 +13,33 @@ interface Icon3DProps {
   color: string;
   onClick: () => void;
   isSelected?: boolean;
+  isActive?: boolean;
 }
 
-export const Icon3D: React.FC<Icon3DProps> = ({
+export const Icon3D: React.FC<Icon3DProps> = React.memo(({
   type,
   label,
   sublabel,
   color,
   onClick,
   isSelected,
+  isActive = true,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [isHovered, setIsHovered] = useState(false);
+  const isHoveredRef = useRef(false);
+  isHoveredRef.current = isHovered;
   const [isPressed, setIsPressed] = useState(false);
   const angleRef = useRef(Math.random() * Math.PI * 2);
 
   useEffect(() => {
-    let animId: number;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const render = () => {
-      angleRef.current += isHovered ? 0.05 : 0.02;
+    const drawFrame = () => {
+      angleRef.current += isHoveredRef.current ? 0.05 : 0.02;
       const angle = angleRef.current;
       const w = canvas.width;
       const h = canvas.height;
@@ -212,13 +215,31 @@ export const Icon3D: React.FC<Icon3DProps> = ({
         ctx.lineWidth = 2.5;
         ctx.stroke();
       }
-
-      animId = requestAnimationFrame(render);
     };
 
-    render();
+    // Always draw one crisp static frame immediately so icons are never blank
+    drawFrame();
+
+    if (!isActive) {
+      return;
+    }
+
+    let animId = 0;
+    let lastDraw = performance.now();
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 1024;
+    const minIntervalMs = isMobile ? 42 : 0; // ~24 FPS throttle on mobile when drawer is open
+
+    const loop = (now: number) => {
+      if (minIntervalMs === 0 || now - lastDraw >= minIntervalMs) {
+        lastDraw = now;
+        drawFrame();
+      }
+      animId = requestAnimationFrame(loop);
+    };
+
+    animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, [type, color, isHovered]);
+  }, [type, color, isActive]);
 
   return (
     <button
@@ -258,4 +279,6 @@ export const Icon3D: React.FC<Icon3DProps> = ({
       <span className="text-[10px] text-slate-400 font-mono">{sublabel}</span>
     </button>
   );
-};
+});
+
+Icon3D.displayName = 'Icon3D';

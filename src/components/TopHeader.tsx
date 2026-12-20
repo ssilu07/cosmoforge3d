@@ -23,6 +23,7 @@ import {
   SlidersHorizontal,
   ChevronUp,
   Crown,
+  HelpCircle,
 } from 'lucide-react';
 import { WorkbenchMode } from '../types';
 import { useMonetization } from '../monetization/MonetizationContext';
@@ -48,6 +49,7 @@ interface TopHeaderProps {
   isDirectorMode: boolean;
   onToggleDirectorMode: () => void;
   onOpenShare: () => void;
+  onStartTour?: () => void;
   isDrawerOpen?: boolean;
   onToggleDrawer?: () => void;
 }
@@ -73,6 +75,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   isDirectorMode,
   onToggleDirectorMode,
   onOpenShare,
+  onStartTour,
   isDrawerOpen = false,
   onToggleDrawer,
 }) => {
@@ -122,13 +125,17 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   ];
 
   return (
-    <header className="absolute top-2 left-2 right-2 lg:top-3 lg:left-3 lg:right-3 z-30 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-2 px-2.5 py-2 lg:px-3 lg:py-1.5 bg-slate-950/90 backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-2xl">
+    <header
+      style={{ top: 'max(0.5rem, env(safe-area-inset-top, 0px))' }}
+      className="absolute left-2 right-2 lg:top-3 lg:left-3 lg:right-3 z-30 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-1.5 lg:gap-2 px-2.5 py-2 lg:px-3 lg:py-1.5 bg-slate-950/95 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl shadow-2xl"
+    >
       {/* Row 1 (Mobile) / Left Section (Desktop): Drawer Trigger + Brand + Mobile Quick Actions */}
       <div className="flex items-center justify-between gap-1.5 w-full lg:w-auto shrink-0">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           {onToggleDrawer && (
             <button
               type="button"
+              data-tour="forge-btn"
               onClick={onToggleDrawer}
               aria-expanded={isDrawerOpen}
               aria-controls="celestial-forge-drawer"
@@ -144,13 +151,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </button>
           )}
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink">
             <img
               src="/app-icon.png"
               alt="CosmoForge"
               className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg object-cover shadow-lg shadow-pulsar/25 ring-1 ring-pulsar/30 shrink-0"
             />
-            <div>
+            <div className="hidden sm:block min-w-0">
               <h1 className="text-[13px] sm:text-sm font-bold tracking-tight bg-gradient-to-r from-slate-100 via-slate-200 to-pulsar bg-clip-text text-transparent whitespace-nowrap">
                 CosmoForge
               </h1>
@@ -159,15 +166,28 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               </p>
             </div>
           </div>
+
+          {onStartTour && (
+            <button
+              type="button"
+              onClick={onStartTour}
+              aria-label="Start Tutorial"
+              title="Start Interactive Tutorial"
+              className="lg:hidden min-w-[30px] min-h-[30px] flex items-center justify-center rounded-xl bg-slate-900/90 border border-slate-700/80 text-cyan-300 hover:bg-slate-800 hover:border-cyan-400/60 transition shrink-0"
+            >
+              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
         </div>
 
-        {/* Mobile Quick Controls (Play/Pause, Speed & Visuals Drawer, Share) */}
+        {/* Mobile Quick Controls (Play/Pause, Speed & Visuals Drawer, Pro, Share) */}
         <div className="flex lg:hidden items-center gap-1 shrink-0">
           <button
             type="button"
+            data-tour="play-pause"
             onClick={onTogglePause}
             aria-label={isPaused ? 'Resume Simulation' : 'Pause Simulation'}
-            className="min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl bg-slate-900 border border-slate-800 text-slate-200 hover:bg-slate-800 transition"
+            className="min-w-[32px] min-h-[34px] flex items-center justify-center rounded-xl bg-slate-900 border border-slate-800 text-slate-200 hover:bg-slate-800 transition"
           >
             {isPaused ? (
               <Play className="w-4 h-4 text-emerald-400" aria-hidden="true" />
@@ -178,10 +198,11 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
           <button
             type="button"
+            data-tour="speed-controls"
             onClick={() => setMobileToolsOpen((prev) => !prev)}
             aria-expanded={mobileToolsOpen}
             aria-label="Toggle speed and visual controls"
-            className={`min-h-[34px] px-2 py-1 rounded-xl border text-[11px] font-mono font-bold flex items-center gap-1 transition ${
+            className={`min-h-[34px] px-1.5 sm:px-2 py-1 rounded-xl border text-[11px] font-mono font-bold flex items-center gap-0.5 sm:gap-1 transition ${
               mobileToolsOpen
                 ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
                 : 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-slate-800'
@@ -199,7 +220,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             type="button"
             onClick={() => openPaywall()}
             aria-label={isPro ? 'CosmoForge Pro Active' : 'Upgrade to Pro'}
-            className={`min-h-[34px] px-2 py-1 rounded-xl border text-[11px] font-bold flex items-center gap-1 transition ${
+            className={`min-h-[34px] px-1.5 sm:px-2 py-1 rounded-xl border text-[11px] font-bold flex items-center gap-0.5 sm:gap-1 transition ${
               isPro
                 ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-300'
                 : 'bg-gradient-to-r from-amber-500/25 to-orange-500/25 border-amber-400/60 text-amber-200'
@@ -211,18 +232,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
 
           <button
             type="button"
+            data-tour="share-btn"
             onClick={onOpenShare}
             aria-label="Share Universe"
-            className="min-h-[34px] px-2.5 py-1 rounded-xl bg-gradient-to-r from-cyan-500/25 to-sky-500/25 border border-cyan-500/50 text-cyan-200 text-[11px] font-bold flex items-center gap-1 transition"
+            className="min-h-[34px] px-2 py-1 rounded-xl bg-gradient-to-r from-cyan-500/25 to-sky-500/25 border border-cyan-500/50 text-cyan-200 text-[11px] font-bold flex items-center gap-1 transition"
           >
             <Share2 className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
-            <span>Share</span>
+            <span className="hidden min-[390px]:inline">Share</span>
           </button>
         </div>
       </div>
 
       {/* Mode Switcher: 5-column equal grid on mobile (no horizontal clipping), inline pill row on desktop */}
       <nav
+        data-tour="mode-switcher"
         aria-label="Workbench modes"
         className="grid grid-cols-5 lg:flex lg:items-center gap-0.5 bg-slate-900/80 p-0.5 rounded-xl border border-slate-800 w-full lg:w-auto shrink-0"
       >
@@ -247,9 +270,13 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
       </nav>
 
       {/* Desktop Time-Warp Controls */}
-      <div className="hidden lg:flex items-center gap-1 bg-slate-900/80 px-1.5 py-0.5 rounded-xl border border-slate-800 shrink-0">
+      <div
+        data-tour="speed-controls"
+        className="hidden lg:flex items-center gap-1 bg-slate-900/80 px-1.5 py-0.5 rounded-xl border border-slate-800 shrink-0"
+      >
         <button
           type="button"
+          data-tour="play-pause"
           onClick={onTogglePause}
           aria-label={isPaused ? 'Resume Simulation' : 'Pause'}
           className="p-1 text-slate-300 hover:text-white rounded-lg hover:bg-slate-800 transition"
@@ -381,8 +408,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <Crown className="w-3.5 h-3.5 text-amber-300" />
           <span>{isPro ? 'PRO ✓' : 'Go Pro'}</span>
         </button>
+        {onStartTour && (
+          <button
+            type="button"
+            onClick={onStartTour}
+            aria-label="Start Tutorial"
+            className="p-1.5 text-cyan-300 hover:text-cyan-100 rounded-lg hover:bg-slate-800 transition"
+            title="Start Interactive Tutorial"
+          >
+            <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
+          data-tour="share-btn"
           onClick={onOpenShare}
           className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500/20 to-sky-500/20 hover:from-cyan-500/35 hover:to-sky-500/35 border border-cyan-500/40 text-cyan-200 text-[11px] font-bold flex items-center gap-1 transition whitespace-nowrap"
           title="Share Universe Link & Download Cosmic Snapshot Card"

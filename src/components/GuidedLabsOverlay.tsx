@@ -267,7 +267,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
 
   return (
     <div
-      className="absolute top-[6.25rem] lg:top-20 left-2 right-2 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[520px] max-h-[46dvh] lg:max-h-[78dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/92 backdrop-blur-md border border-slate-800/90 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
+      className="absolute top-[6.25rem] lg:top-20 left-2 right-2 md:left-1/2 md:right-auto md:-translate-x-1/2 md:w-[520px] max-h-[46dvh] lg:max-h-[78dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/95 lg:bg-slate-950/92 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >

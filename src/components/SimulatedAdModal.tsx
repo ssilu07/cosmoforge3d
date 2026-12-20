@@ -31,7 +31,7 @@ export const SimulatedAdModal: React.FC = () => {
       {/* Web Test Banner Preview (matches Android bottom banner placement) */}
       {bannerActive && !simulatedAd && (
         <div
-          className="fixed bottom-1 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/90 border border-slate-700/80 text-[10px] font-mono text-slate-300 shadow-lg backdrop-blur-md pointer-events-auto"
+          className="fixed bottom-1 left-1/2 -translate-x-1/2 z-10 flex items-center gap-2 px-3 py-1 rounded-full bg-slate-950/95 lg:bg-slate-950/90 border border-slate-700/80 text-[10px] font-mono text-slate-300 shadow-lg lg:backdrop-blur-md pointer-events-auto"
           onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >

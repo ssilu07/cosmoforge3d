@@ -28,6 +28,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
+import { useMonetization } from '../monetization/MonetizationContext';
+
 interface TelemetryInspectorProps {
   selectedBody: CelestialBodyData | null;
   dominantAttractor: CelestialBodyData | null;
@@ -54,6 +56,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
   onTriggerSupernova,
 }) => {
   const [dvStep, setDvStep] = useState<number>(0.5);
+  const { isPro } = useMonetization();
 
   if (!selectedBody) return null;
 
@@ -74,7 +77,14 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
 
   return (
     <div
-      className="fixed lg:absolute bottom-2 left-2 right-2 lg:left-auto lg:right-3 lg:top-20 lg:bottom-3 z-30 lg:z-20 lg:w-72 max-h-[45dvh] lg:max-h-none bg-slate-950/92 lg:bg-slate-950/88 backdrop-blur-md border border-slate-800/90 rounded-2xl p-3 lg:p-3.5 shadow-2xl space-y-2.5 overflow-y-auto overscroll-contain safe-bottom-inset"
+      style={
+        isPro
+          ? undefined
+          : { bottom: 'calc(66px + env(safe-area-inset-bottom, 0px))' }
+      }
+      className={`fixed lg:absolute ${
+        isPro ? 'bottom-2' : ''
+      } left-2 right-2 lg:left-auto lg:right-3 lg:top-20 lg:!bottom-3 z-30 lg:z-20 lg:w-72 max-h-[44dvh] lg:max-h-none bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl p-3 lg:p-3.5 shadow-2xl space-y-2.5 overflow-y-auto overscroll-contain`}
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >

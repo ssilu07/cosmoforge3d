@@ -440,7 +440,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
 
   return (
     <div
-      className="absolute top-[6.25rem] lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[480px] max-h-[44dvh] lg:max-h-[75dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/90 backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
+      className="absolute top-[6.25rem] lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[480px] max-h-[44dvh] lg:max-h-[75dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/95 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >

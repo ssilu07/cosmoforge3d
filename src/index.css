@@ -174,3 +174,138 @@ details.cosmoforge-accordion:not([open])::details-content {
     transition-behavior: allow-discrete;
   }
 }
+
+/* ============================================================================
+   Game-Style Interactive Onboarding Tour Animations (GPU-composited only)
+   ============================================================================ */
+@keyframes tourHandTap {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  45% {
+    transform: translate3d(0, 6px, 0) scale(0.92);
+  }
+  65% {
+    transform: translate3d(0, -2px, 0) scale(1.03);
+  }
+}
+
+@keyframes tourHandRipple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.95;
+  }
+  70% {
+    opacity: 0.35;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1.85);
+    opacity: 0;
+  }
+}
+
+@keyframes tourHandDrag {
+  0% {
+    transform: translate3d(-44px, 4px, 0) rotate(-8deg) scale(1);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  45% {
+    transform: translate3d(0, -10px, 0) rotate(0deg) scale(0.95);
+    opacity: 1;
+  }
+  80% {
+    transform: translate3d(44px, 4px, 0) rotate(8deg) scale(0.95);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(48px, 6px, 0) rotate(10deg) scale(1);
+    opacity: 0;
+  }
+}
+
+@keyframes tourTrailDrag {
+  0% {
+    transform: translate3d(-44px, 4px, 0) scale(0.8);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.65;
+  }
+  45% {
+    transform: translate3d(0, -10px, 0) scale(1.1);
+    opacity: 0.45;
+  }
+  80% {
+    transform: translate3d(44px, 4px, 0) scale(0.9);
+    opacity: 0.25;
+  }
+  100% {
+    transform: translate3d(48px, 6px, 0) scale(0.6);
+    opacity: 0;
+  }
+}
+
+@keyframes tourHandSlingshot {
+  0% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  55% {
+    transform: translate3d(-34px, 28px, 0) scale(0.92);
+    opacity: 1;
+  }
+  75% {
+    transform: translate3d(18px, -16px, 0) scale(1.04);
+    opacity: 0.9;
+  }
+  100% {
+    transform: translate3d(26px, -22px, 0) scale(1);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tour-hand-tap {
+    animation: tourHandTap 1.35s ease-in-out infinite;
+    will-change: transform;
+  }
+  .tour-hand-ripple {
+    animation: tourHandRipple 1.35s ease-out infinite;
+    will-change: transform, opacity;
+  }
+  .tour-hand-drag {
+    animation: tourHandDrag 2.2s cubic-bezier(0.42, 0, 0.2, 1) infinite;
+    will-change: transform, opacity;
+  }
+  .tour-trail-drag {
+    animation: tourTrailDrag 2.2s cubic-bezier(0.42, 0, 0.2, 1) infinite;
+    will-change: transform, opacity;
+  }
+  .tour-hand-slingshot {
+    animation: tourHandSlingshot 2.0s cubic-bezier(0.32, 0, 0.2, 1) infinite;
+    will-change: transform, opacity;
+  }
+}
+
+@keyframes tourCardEnter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tour-card-enter {
+    animation: tourCardEnter 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}

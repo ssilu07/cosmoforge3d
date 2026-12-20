@@ -1,11 +1,15 @@
 package com.royals.cosmoforge;
 
 import android.app.Activity;
+import android.content.pm.ApplicationInfo;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import androidx.annotation.NonNull;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -60,6 +64,10 @@ public class AdMobPlugin extends Plugin {
         });
     }
 
+    private boolean isDebugBuild(Activity activity) {
+        return (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
     @PluginMethod
     public void showBanner(PluginCall call) {
         Activity activity = getActivity();
@@ -68,7 +76,10 @@ public class AdMobPlugin extends Plugin {
             return;
         }
 
-        String adUnitId = call.getString("adUnitId", activity.getString(R.string.admob_banner_id));
+        String defaultBannerId = activity.getString(R.string.admob_banner_id);
+        String adUnitId = isDebugBuild(activity)
+            ? defaultBannerId
+            : call.getString("adUnitId", defaultBannerId);
         String position = call.getString("position", "bottom");
 
         activity.runOnUiThread(() -> {
@@ -97,6 +108,21 @@ public class AdMobPlugin extends Plugin {
             if (rootView != null) {
                 rootView.addView(adView, params);
                 bannerView = adView;
+                final boolean isTop = "top".equalsIgnoreCase(position);
+                ViewCompat.setOnApplyWindowInsetsListener(adView, (v, windowInsets) -> {
+                    Insets bars = windowInsets.getInsets(
+                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+                    );
+                    ViewGroup.LayoutParams raw = v.getLayoutParams();
+                    if (raw instanceof FrameLayout.LayoutParams) {
+                        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
+                        lp.bottomMargin = isTop ? 0 : (bars.bottom + 8);
+                        lp.topMargin = isTop ? (bars.top + 8) : 0;
+                        v.setLayoutParams(lp);
+                    }
+                    return windowInsets;
+                });
+                ViewCompat.requestApplyInsets(adView);
                 adView.loadAd(new AdRequest.Builder().build());
             }
 
@@ -136,7 +162,10 @@ public class AdMobPlugin extends Plugin {
             return;
         }
 
-        String adUnitId = call.getString("adUnitId", activity.getString(R.string.admob_interstitial_id));
+        String defaultInterstitialId = activity.getString(R.string.admob_interstitial_id);
+        String adUnitId = isDebugBuild(activity)
+            ? defaultInterstitialId
+            : call.getString("adUnitId", defaultInterstitialId);
         lastInterstitialUnitId = adUnitId;
 
         activity.runOnUiThread(() -> {
@@ -182,7 +211,10 @@ public class AdMobPlugin extends Plugin {
             return;
         }
 
-        String adUnitId = call.getString("adUnitId", activity.getString(R.string.admob_rewarded_id));
+        String defaultRewardedId = activity.getString(R.string.admob_rewarded_id);
+        String adUnitId = isDebugBuild(activity)
+            ? defaultRewardedId
+            : call.getString("adUnitId", defaultRewardedId);
         lastRewardedUnitId = adUnitId;
 
         activity.runOnUiThread(() -> {
