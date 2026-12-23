@@ -89,7 +89,11 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
         aria-label="Celestial Forge"
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
-        className={`fixed lg:absolute left-2 lg:left-3 top-2 bottom-2 lg:top-20 lg:bottom-3 z-40 lg:z-20 flex flex-col justify-between w-[min(17.5rem,82dvw)] lg:w-64 bg-slate-950/95 lg:bg-slate-950/85 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 shadow-2xl overflow-y-auto overscroll-contain transition-transform duration-200 ease-out safe-top-inset safe-bottom-inset ${
+        style={{
+          top: 'max(0.5rem, env(safe-area-inset-top, 0px))',
+          bottom: 'max(0.5rem, env(safe-area-inset-bottom, 0px))',
+        }}
+        className={`fixed lg:absolute left-2 lg:left-3 lg:!top-20 lg:!bottom-3 z-40 lg:z-20 flex flex-col justify-between w-[min(17.5rem,82dvw)] lg:w-64 bg-slate-950/95 lg:bg-slate-950/85 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 shadow-2xl overflow-y-auto overscroll-contain transition-transform duration-200 ease-out ${
           isOpen ? 'translate-x-0 pointer-events-auto' : '-translate-x-[115%] pointer-events-none lg:translate-x-0 lg:pointer-events-auto'
         }`}
       >

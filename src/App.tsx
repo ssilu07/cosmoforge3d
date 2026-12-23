@@ -30,6 +30,7 @@ export const App: React.FC = () => {
     requireAccess,
     maybeShowInterstitial,
     setBannerSuppressed,
+    paywallRequest,
   } = useMonetization();
 
   // Application State
@@ -333,10 +334,12 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isShareOpen, isDirectorMode, requireAccess]);
 
-  // Suppress banner ads cleanly while in Director Mode, Share Dialog, Onboarding Tour, or Mobile Forge Drawer
+  // Suppress banner ads cleanly while in Director Mode, Share Dialog, Onboarding Tour, Mobile Forge Drawer, or Paywall Modal
   useEffect(() => {
-    setBannerSuppressed(isDirectorMode || isShareOpen || isTourOpen || isDrawerOpen);
-  }, [isDirectorMode, isShareOpen, isTourOpen, isDrawerOpen, setBannerSuppressed]);
+    setBannerSuppressed(
+      isDirectorMode || isShareOpen || isTourOpen || isDrawerOpen || Boolean(paywallRequest)
+    );
+  }, [isDirectorMode, isShareOpen, isTourOpen, isDrawerOpen, paywallRequest, setBannerSuppressed]);
 
   // Handle Mode Change
   const handleModeChange = (newMode: WorkbenchMode) => {

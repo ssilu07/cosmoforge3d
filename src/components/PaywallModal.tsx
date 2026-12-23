@@ -107,7 +107,7 @@ export const PaywallModal: React.FC = () => {
           <p className="text-xs text-slate-300 mt-1 max-w-xs">
             {paywallRequest.featureLabel
               ? `Unlock ${paywallRequest.featureLabel} and the full universe simulation.`
-              : 'One-time purchase. No subscriptions. Unlock every simulation forever.'}
+              : 'Go ad-free and unlock every simulation, mission, and cosmic tool.'}
           </p>
         </div>
 

@@ -2004,7 +2004,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
       {/* 3. Slingshot Active Banner */}
       {isSlingshotActive && !hideBottomDock && (
-        <div className="absolute bottom-[6.75rem] lg:bottom-auto lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/95 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] lg:backdrop-blur-md">
+        <div className="absolute bottom-[8.25rem] lg:bottom-auto lg:top-20 left-2 right-16 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/95 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] lg:backdrop-blur-md">
           <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 animate-spin shrink-0" aria-hidden="true" />
           <span className="text-[11px] sm:text-xs font-semibold text-cyan-100 text-center">
             3D Slingshot Mode: Drag anywhere on the 3D grid to aim &amp; launch!
@@ -2016,7 +2016,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       {!hideBottomDock && (
         <div
           data-tour="zoom-pan"
-          className="absolute right-2.5 bottom-48 sm:bottom-40 lg:bottom-24 z-20 flex flex-col gap-1.5 bg-slate-950/85 border border-slate-800/90 p-1.5 rounded-2xl shadow-xl"
+          className="absolute right-2.5 bottom-44 sm:bottom-36 lg:bottom-24 z-20 flex flex-col gap-1.5 bg-slate-950/85 border border-slate-800/90 p-1.5 rounded-2xl shadow-xl"
           onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -2063,7 +2063,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       {/* 4. Bottom-Center 3D Camera & Quick Planet Follow Dock */}
       {!hideBottomDock && (
       <div
-        className="absolute bottom-[66px] lg:bottom-2 left-2 right-2 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto lg:max-w-[calc(100vw-35rem)] z-20 flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom-inset"
+        className="absolute bottom-2 left-2 right-2 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto lg:max-w-[calc(100vw-35rem)] z-20 flex flex-col items-center gap-1.5 sm:gap-2 safe-bottom-inset"
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >

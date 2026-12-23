@@ -2,10 +2,12 @@ package com.royals.cosmoforge;
 
 import android.app.Activity;
 import android.content.pm.ApplicationInfo;
+import android.graphics.Color;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import androidx.annotation.NonNull;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -16,6 +18,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.gms.ads.AdError;
+import com.google.android.gms.ads.AdListener;
 import com.google.android.gms.ads.AdRequest;
 import com.google.android.gms.ads.AdSize;
 import com.google.android.gms.ads.AdView;
@@ -29,12 +32,23 @@ import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
 
 /**
  * Native Capacitor plugin for Google AdMob (Banner, Interstitial, Rewarded).
- * Uses official Google test IDs from strings.xml by default until replaced.
+ * Places the banner in a dedicated non-overlapping container stacked outside
+ * the WebView inside a vertical LinearLayout so ads can never obscure content.
  */
 @CapacitorPlugin(name = "AdMobPlugin")
 public class AdMobPlugin extends Plugin {
 
+    private static final int BANNER_BG_COLOR = Color.parseColor("#02040a");
+    private static final int BANNER_DIVIDER_COLOR = Color.parseColor("#1e293b");
+
+    private LinearLayout hostLayout;
+    private View webContainer;
+    private LinearLayout bannerContainer;
     private AdView bannerView;
+    private boolean bannerIsTop = false;
+    private boolean bannerRequestedVisible = false;
+    private boolean bannerLoaded = false;
+
     private InterstitialAd interstitialAd;
     private RewardedAd rewardedAd;
     private String lastInterstitialUnitId;
@@ -57,6 +71,9 @@ public class AdMobPlugin extends Plugin {
                 isInitialized = true;
                 preloadInterstitial(lastInterstitialUnitId);
                 preloadRewarded(lastRewardedUnitId);
+                if (bannerView != null && bannerRequestedVisible && !bannerLoaded) {
+                    bannerView.loadAd(new AdRequest.Builder().build());
+                }
                 JSObject ret = new JSObject();
                 ret.put("initialized", true);
                 call.resolve(ret);
@@ -66,6 +83,123 @@ public class AdMobPlugin extends Plugin {
 
     private boolean isDebugBuild(Activity activity) {
         return (activity.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+    }
+
+    private int dpToPx(Activity activity, int dp) {
+        return Math.round(dp * activity.getResources().getDisplayMetrics().density);
+    }
+
+    private void ensureBannerHost(Activity activity, boolean isTop) {
+        if (hostLayout != null && bannerContainer != null) {
+            return;
+        }
+
+        ViewGroup rootView = activity.findViewById(android.R.id.content);
+        if (rootView == null || rootView.getChildCount() == 0) {
+            return;
+        }
+
+        bannerIsTop = isTop;
+        webContainer = rootView.getChildAt(0);
+        rootView.removeView(webContainer);
+
+        hostLayout = new LinearLayout(activity);
+        hostLayout.setOrientation(LinearLayout.VERTICAL);
+        hostLayout.setBackgroundColor(BANNER_BG_COLOR);
+
+        LinearLayout.LayoutParams webParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            0,
+            1f
+        );
+
+        bannerContainer = new LinearLayout(activity);
+        bannerContainer.setOrientation(LinearLayout.VERTICAL);
+        bannerContainer.setGravity(Gravity.CENTER_HORIZONTAL);
+        bannerContainer.setBackgroundColor(BANNER_BG_COLOR);
+        bannerContainer.setVisibility(View.GONE);
+
+        // Crisp 1dp divider between app content and AdMob banner
+        View divider = new View(activity);
+        divider.setBackgroundColor(BANNER_DIVIDER_COLOR);
+        LinearLayout.LayoutParams dividerParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            Math.max(1, dpToPx(activity, 1))
+        );
+
+        LinearLayout.LayoutParams bannerParams = new LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        );
+
+        if (isTop) {
+            hostLayout.addView(bannerContainer, bannerParams);
+            hostLayout.addView(webContainer, webParams);
+        } else {
+            bannerContainer.addView(divider, dividerParams);
+            hostLayout.addView(webContainer, webParams);
+            hostLayout.addView(bannerContainer, bannerParams);
+        }
+
+        rootView.addView(
+            hostLayout,
+            new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        );
+
+        // Keep banner strictly above system nav bars / gesture bar, and strip the consumed
+        // edge inset before forwarding to the WebView so CSS safe-area never double-pads.
+        ViewCompat.setOnApplyWindowInsetsListener(hostLayout, (v, windowInsets) -> {
+            Insets bars = windowInsets.getInsets(
+                WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
+            );
+            Insets ime = windowInsets.getInsets(WindowInsetsCompat.Type.ime());
+
+            boolean bannerShowing =
+                bannerContainer != null && bannerContainer.getVisibility() == View.VISIBLE;
+
+            if (bannerShowing) {
+                int padV = dpToPx(activity, 4);
+                int padTop = bannerIsTop ? (bars.top + padV) : 0;
+                int padBottom = bannerIsTop ? 0 : (Math.max(bars.bottom, ime.bottom) + padV);
+                bannerContainer.setPadding(bars.left, padTop, bars.right, padBottom);
+
+                // Strip the inset consumed by the banner before passing insets to the WebView.
+                Insets sysBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars());
+                Insets trimmedSysBars = Insets.of(
+                    sysBars.left,
+                    bannerIsTop ? 0 : sysBars.top,
+                    sysBars.right,
+                    bannerIsTop ? sysBars.bottom : 0
+                );
+                WindowInsetsCompat forwarded = new WindowInsetsCompat.Builder(windowInsets)
+                    .setInsets(WindowInsetsCompat.Type.systemBars(), trimmedSysBars)
+                    .build();
+                if (webContainer != null) {
+                    ViewCompat.dispatchApplyWindowInsets(webContainer, forwarded);
+                }
+                return WindowInsetsCompat.CONSUMED;
+            }
+
+            if (webContainer != null) {
+                ViewCompat.dispatchApplyWindowInsets(webContainer, windowInsets);
+            }
+            return WindowInsetsCompat.CONSUMED;
+        });
+        ViewCompat.requestApplyInsets(hostLayout);
+    }
+
+    private void updateBannerVisibility() {
+        if (bannerContainer == null || hostLayout == null) {
+            return;
+        }
+        int targetVisibility = bannerRequestedVisible ? View.VISIBLE : View.GONE;
+        if (bannerContainer.getVisibility() != targetVisibility) {
+            bannerContainer.setVisibility(targetVisibility);
+            ViewCompat.requestApplyInsets(hostLayout);
+        }
     }
 
     @PluginMethod
@@ -81,10 +215,25 @@ public class AdMobPlugin extends Plugin {
             ? defaultBannerId
             : call.getString("adUnitId", defaultBannerId);
         String position = call.getString("position", "bottom");
+        final boolean isTop = "top".equalsIgnoreCase(position);
 
         activity.runOnUiThread(() -> {
+            bannerRequestedVisible = true;
+            ensureBannerHost(activity, isTop);
+
+            if (bannerContainer == null) {
+                JSObject ret = new JSObject();
+                ret.put("shown", false);
+                call.resolve(ret);
+                return;
+            }
+
             if (bannerView != null) {
                 bannerView.setVisibility(View.VISIBLE);
+                updateBannerVisibility();
+                if (!bannerLoaded) {
+                    bannerView.loadAd(new AdRequest.Builder().build());
+                }
                 JSObject ret = new JSObject();
                 ret.put("shown", true);
                 call.resolve(ret);
@@ -94,40 +243,43 @@ public class AdMobPlugin extends Plugin {
             AdView adView = new AdView(activity);
             adView.setAdSize(AdSize.BANNER);
             adView.setAdUnitId(adUnitId);
+            adView.setAdListener(new AdListener() {
+                @Override
+                public void onAdLoaded() {
+                    bannerLoaded = true;
+                    updateBannerVisibility();
+                }
 
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                @Override
+                public void onAdFailedToLoad(@NonNull LoadAdError loadAdError) {
+                    bannerLoaded = false;
+                    // Collapse the reserved bar so no empty black strip remains if ad fails
+                    if (bannerContainer != null && hostLayout != null) {
+                        bannerContainer.setVisibility(View.GONE);
+                        ViewCompat.requestApplyInsets(hostLayout);
+                    }
+                }
+            });
+
+            LinearLayout.LayoutParams adParams = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             );
-            params.gravity = "top".equalsIgnoreCase(position)
-                ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL)
-                : (Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-            params.bottomMargin = "bottom".equalsIgnoreCase(position) ? 8 : 0;
+            adParams.gravity = Gravity.CENTER_HORIZONTAL;
+            int vertPad = dpToPx(activity, 4);
+            adParams.topMargin = vertPad;
+            adParams.bottomMargin = vertPad;
 
-            ViewGroup rootView = activity.findViewById(android.R.id.content);
-            if (rootView != null) {
-                rootView.addView(adView, params);
-                bannerView = adView;
-                final boolean isTop = "top".equalsIgnoreCase(position);
-                ViewCompat.setOnApplyWindowInsetsListener(adView, (v, windowInsets) -> {
-                    Insets bars = windowInsets.getInsets(
-                        WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
-                    );
-                    ViewGroup.LayoutParams raw = v.getLayoutParams();
-                    if (raw instanceof FrameLayout.LayoutParams) {
-                        FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) raw;
-                        lp.bottomMargin = isTop ? 0 : (bars.bottom + 8);
-                        lp.topMargin = isTop ? (bars.top + 8) : 0;
-                        v.setLayoutParams(lp);
-                    }
-                    return windowInsets;
-                });
-                ViewCompat.requestApplyInsets(adView);
-                adView.loadAd(new AdRequest.Builder().build());
-            }
+            bannerContainer.addView(adView, adParams);
+            bannerView = adView;
+
+            // Show the dedicated non-overlapping container immediately so the WebView cleanly
+            // reserves space and never gets obscured when the ad renders.
+            updateBannerVisibility();
+            adView.loadAd(new AdRequest.Builder().build());
 
             JSObject ret = new JSObject();
-            ret.put("shown", bannerView != null);
+            ret.put("shown", true);
             call.resolve(ret);
         });
     }
@@ -143,9 +295,11 @@ public class AdMobPlugin extends Plugin {
         }
 
         activity.runOnUiThread(() -> {
+            bannerRequestedVisible = false;
             if (bannerView != null) {
                 bannerView.setVisibility(View.GONE);
             }
+            updateBannerVisibility();
             JSObject ret = new JSObject();
             ret.put("hidden", true);
             call.resolve(ret);
@@ -289,6 +443,22 @@ public class AdMobPlugin extends Plugin {
                 rewardedAd = null;
             }
         });
+    }
+
+    @Override
+    protected void handleOnPause() {
+        if (bannerView != null) {
+            bannerView.pause();
+        }
+        super.handleOnPause();
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        if (bannerView != null) {
+            bannerView.resume();
+        }
     }
 
     @Override

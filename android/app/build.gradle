@@ -13,8 +13,8 @@ android {
     defaultConfig {
         applicationId "com.royals.cosmoforge"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode project.hasProperty('versionCode') ? project.property('versionCode').toInteger() : 6
-        versionName project.hasProperty('versionName') ? project.property('versionName').toString() : "1.3.0"
+        versionCode project.hasProperty('versionCode') ? project.property('versionCode').toInteger() : 7
+        versionName project.hasProperty('versionName') ? project.property('versionName').toString() : "1.3.1"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
