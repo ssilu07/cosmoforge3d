@@ -42,10 +42,8 @@ import {
   HeatUniforms,
 } from '../engine/SpaceMaterials';
 import {
-  Camera,
   Compass,
   Eye,
-  Focus,
   Hand,
   Layers,
   Maximize2,
@@ -189,6 +187,34 @@ const STAR_LOOKS: Record<StarHue, { edge: [number, number, number]; corona: numb
   white: { edge: [0.55, 0.75, 1.0], corona: 0xcfe2ff, light: 0xeaf2ff, power: 3 },
 };
 
+/** Size in the "Planets: Big" view, where small worlds are enlarged the most. */
+function heroRadius(b: CelestialBodyData): number {
+  switch (b.type) {
+    case 'star':
+    case 'red_dwarf':
+    case 'hypergiant':
+      return b.radius * 1.3;
+    case 'black_hole':
+      return b.radius * 1.8;
+    case 'gas_giant':
+      return b.radius * 2.3;
+    case 'terrestrial':
+      return b.radius * 2.8;
+    case 'spacecraft':
+      return Math.max(1.25, b.radius * 2.4);
+    case 'moon':
+    case 'dwarf_planet':
+    case 'comet':
+    case 'asteroid':
+      return Math.max(1.1, b.radius * 3.2);
+    case 'white_dwarf':
+    case 'pulsar':
+      return Math.max(1.8, b.radius * 2.2);
+    default:
+      return b.radius * 2.0;
+  }
+}
+
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const HOT_AIR = new THREE.Color(1.0, 0.32, 0.08);
@@ -305,33 +331,12 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
   const activeExplosionsRef = useRef<ActiveExplosion3D[]>([]);
   const activeImpactsRef = useRef<ActiveImpact[]>([]);
 
-  // Compute visual radius so planets look detailed and 3D in Hero Scale mode
+  // How big a body is drawn: larger than its physics radius in the "Planets: Big" view
   const getVisualRadius = useCallback((b: CelestialBodyData, isHero: boolean): number => {
     if (!isHero) return Math.max(0.5, b.radius);
-    switch (b.type) {
-      case 'star':
-      case 'red_dwarf':
-      case 'hypergiant':
-        return b.radius * 1.3;
-      case 'black_hole':
-        return b.radius * 1.8;
-      case 'gas_giant':
-        return b.radius * 2.3;
-      case 'terrestrial':
-        return b.radius * 2.8;
-      case 'spacecraft':
-        return Math.max(1.25, b.radius * 2.4);
-      case 'moon':
-      case 'dwarf_planet':
-      case 'comet':
-      case 'asteroid':
-        return Math.max(1.1, b.radius * 3.2);
-      case 'white_dwarf':
-      case 'pulsar':
-        return Math.max(1.8, b.radius * 2.2);
-      default:
-        return b.radius * 2.0;
-    }
+    // The Solar System is seen from further away, so its worlds are drawn a little bigger still
+    if (isSolarRef.current) return heroRadius(b) * 1.4;
+    return heroRadius(b);
   }, []);
 
   // Planets are drawn larger than their physics radius, which would swallow close moons.
@@ -377,14 +382,17 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     onGravityView?.(preset === 'funnel');
     // Narrow screens need to stand further back to fit the same orbits
     const portrait = window.innerHeight > window.innerWidth;
-    const solarDistance = portrait ? 420 : 300;
+    const solarDistance = portrait ? 440 : 290;
     const cam = camSphericalRef.current;
     if (preset === 'cinema') {
       setCameraFollow(false);
-      cam.desiredPitch = 0.62; // ~35 deg 3D angle
+      // On a tall screen, look from higher up so the orbits use its height
+      cam.desiredPitch = isSolarRef.current && portrait ? 0.7 : 0.62;
       cam.desiredYaw = -0.55;
       cam.desiredDistance = isSolarRef.current ? solarDistance : 235;
       cam.desiredTarget.set(0, 0, 0);
+      // Aim a little beyond the Sun, so the far planets clear the header
+      if (isSolarRef.current && portrait) cam.desiredTarget.set(13, 0, -21);
     } else if (preset === 'funnel') {
       setCameraFollow(false);
       cam.desiredPitch = 0.22; // Low side profile (~12.5 deg) to inspect 3D gravity funnel depth
@@ -395,7 +403,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       setCameraFollow(false);
       cam.desiredPitch = 1.52; // ~87 deg overhead map view
       cam.desiredYaw = 0;
-      cam.desiredDistance = isSolarRef.current ? solarDistance * 1.6 : 310;
+      cam.desiredDistance = isSolarRef.current ? solarDistance * 1.75 : 310;
       cam.desiredTarget.set(0, 0, 0);
     } else if (preset === 'closeup') {
       setCameraFollow(true);
@@ -1914,15 +1922,12 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           if (b.isDestroyed) continue;
           const vRad = getVisualRadius(b, isHero);
           const drawPos = getVisualPosition(b, currentBodies, isHero);
-          const scr = project3D(drawPos.x, vRad * 1.15, drawPos.y);
-          if (!scr.visible) continue;
-          const scrX = scr.x;
-          const scrY = scr.y;
-
           const centerScr = project3D(drawPos.x, 0, drawPos.y);
           if (!centerScr.visible) continue;
           const centerX = centerScr.x;
           const centerY = centerScr.y;
+          const bodyDistance = Math.hypot(camera.position.x - drawPos.x, camera.position.y, camera.position.z - drawPos.y);
+          const screenRadius = (vRad / bodyDistance) * (h / 2) * camera.projectionMatrix.elements[5];
 
           // Velocity Vector Arrow
           if (showVelRef.current) {
@@ -1949,14 +1954,16 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
             ctx.lineWidth = 1.8;
             ctx.setLineDash([5, 4]);
             ctx.beginPath();
-            ctx.arc(centerX, centerY, 24, 0, Math.PI * 2);
+            ctx.arc(centerX, centerY, Math.max(14, screenRadius + 6), 0, Math.PI * 2);
             ctx.stroke();
             ctx.restore();
           }
 
-          // Crisp Floating Pill Label (cached measureText width)
+          // Name above the body: plain outlined text, or a glowing pill for the selected one
           const labelText = bodyName(b.name);
-          ctx.font = isSel ? 'bold 12px "Space Grotesk", "Noto Sans Devanagari", sans-serif' : '500 11px "Space Grotesk", "Noto Sans Devanagari", sans-serif';
+          ctx.font = isSel
+            ? 'bold 12px "Space Grotesk", "Noto Sans Devanagari", sans-serif'
+            : '600 11px "Space Grotesk", "Noto Sans Devanagari", sans-serif';
           const cacheKey = isSel ? `b:${labelText}` : `n:${labelText}`;
           let textW = labelWidthCache.get(cacheKey);
           if (textW === undefined) {
@@ -1964,31 +1971,32 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
             if (labelWidthCache.size > 128) labelWidthCache.clear();
             labelWidthCache.set(cacheKey, textW);
           }
-          const pillX = scrX - textW / 2 - 8;
-          const pillY = scrY - 22;
+          const labelW = textW + (isSel ? 18 : 4);
+          const labelX = centerX - labelW / 2;
+          const labelY = centerY - screenRadius * (b.rings ? 1.6 : 1) - (isSel ? 33 : 21);
           // Skip a label that would cover another one, such as the Moon's beside Earth
           const covers = drawnLabels.some(
-            (l) => pillX < l.x + l.w + 2 && l.x < pillX + textW! + 24 && Math.abs(pillY - l.y) < 19
+            (l) => labelX < l.x + l.w + 2 && l.x < labelX + labelW + 2 && Math.abs(labelY - l.y) < 16
           );
           if (covers && !isSel) continue;
-          drawnLabels.push({ x: pillX, y: pillY, w: textW + 22 });
+          drawnLabels.push({ x: labelX, y: labelY, w: labelW });
 
-          ctx.fillStyle = isSel ? 'rgba(8, 51, 68, 0.88)' : 'rgba(2, 6, 23, 0.72)';
-          ctx.strokeStyle = isSel ? '#00f0ff' : 'rgba(148, 163, 184, 0.3)';
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.roundRect(pillX, pillY, textW + 22, 18, 6);
-          ctx.fill();
-          ctx.stroke();
-
-          // Colored planet indicator dot
-          ctx.fillStyle = b.color;
-          ctx.beginPath();
-          ctx.arc(pillX + 8, pillY + 9, 3.2, 0, Math.PI * 2);
-          ctx.fill();
-
-          ctx.fillStyle = isSel ? '#ffffff' : '#e2e8f0';
-          ctx.fillText(labelText, pillX + 15, pillY + 13);
+          if (isSel) {
+            ctx.fillStyle = 'rgba(8, 51, 68, 0.9)';
+            ctx.strokeStyle = 'rgba(0, 240, 255, 0.85)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(labelX, labelY, labelW, 20, 10);
+            ctx.fill();
+            ctx.stroke();
+          } else {
+            ctx.strokeStyle = 'rgba(2, 6, 23, 0.85)';
+            ctx.lineWidth = 3;
+            ctx.lineJoin = 'round';
+            ctx.strokeText(labelText, labelX + 2, labelY + 14);
+          }
+          ctx.fillStyle = isSel ? '#ffffff' : '#dbe4f0';
+          ctx.fillText(labelText, labelX + labelW / 2 - textW / 2, labelY + 14);
         }
 
         // 3. Slingshot Aim Vector HUD
@@ -2318,6 +2326,67 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     cam.desiredDistance = Math.max(10.0, Math.min(1200.0, cam.desiredDistance * factor));
   };
 
+  const cyan = 'bg-cyan-400 text-slate-950 shadow-lg shadow-cyan-500/30';
+  const dockButtons = [
+    {
+      id: 'cinema',
+      Icon: Move3d,
+      short: t('All'),
+      long: t('Overview'),
+      title: t('See everything at once'),
+      active: activeCamPreset === 'cinema' && !cameraFollow,
+      activeClass: cyan,
+      onClick: () => applyCameraPreset('cinema'),
+    },
+    {
+      id: 'funnel',
+      Icon: Layers,
+      short: t('Gravity'),
+      long: t('See Gravity'),
+      title: t('See from the side how heavy objects bend space'),
+      active: activeCamPreset === 'funnel' && !cameraFollow,
+      activeClass: cyan,
+      onClick: () => applyCameraPreset('funnel'),
+    },
+    {
+      id: 'top',
+      Icon: Compass,
+      short: t('Top'),
+      long: t('Top Map'),
+      title: t('Look straight down, like a map'),
+      active: activeCamPreset === 'top' && !cameraFollow,
+      activeClass: cyan,
+      onClick: () => applyCameraPreset('top'),
+    },
+    {
+      id: 'follow',
+      Icon: Eye,
+      short: cameraFollow ? t('Following') : t('Follow'),
+      long: cameraFollow ? t('Following Planet') : t('Follow Selected'),
+      title: t('Lock 3D camera onto selected planet and zoom in close'),
+      active: cameraFollow,
+      activeClass: 'bg-fuchsia-500 text-white shadow-lg shadow-fuchsia-500/30',
+      onClick: () => {
+        const next = !cameraFollow;
+        setCameraFollow(next);
+        if (!next) return;
+        setActiveCamPreset('closeup');
+        const sel = bodies.find((b) => b.id === selectedBodyId) || bodies[3] || bodies[0];
+        if (sel) frameCloseUp(sel);
+      },
+    },
+    {
+      id: 'size',
+      Icon: Maximize2,
+      short: heroScale ? t('Big') : t('Small'),
+      long: heroScale ? t('Planets: Big') : t('Planets: Small'),
+      title: t('Draw planets bigger so they are easy to see, or smaller'),
+      active: heroScale,
+      activeClass: 'bg-amber-400/15 text-amber-300',
+      onClick: () => setHeroScale((prev) => !prev),
+    },
+  ];
+
   return (
     <div
       data-tour="canvas-area"
@@ -2355,7 +2424,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       {!hideBottomDock && (
         <div
           data-tour="zoom-pan"
-          className="absolute right-2.5 bottom-44 sm:bottom-36 lg:bottom-24 z-20 flex flex-col gap-1.5 bg-slate-950/85 border border-slate-800/90 p-1.5 rounded-2xl shadow-xl"
+          className="absolute right-2.5 bottom-44 sm:bottom-36 lg:bottom-24 z-20 flex flex-col bg-slate-950/70 border border-slate-700/60 p-1 rounded-full shadow-xl"
           onMouseDown={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
         >
@@ -2366,7 +2435,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
               cam.desiredDistance = Math.max(10.0, cam.desiredDistance * 0.72);
             }}
             aria-label={t('Zoom In')}
-            className="p-2 rounded-xl bg-slate-900/90 text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
+            className="p-2.5 rounded-full text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
             title={t('Zoom In')}
           >
             <ZoomIn className="w-4 h-4" />
@@ -2378,7 +2447,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
               cam.desiredDistance = Math.min(1200.0, cam.desiredDistance * 1.38);
             }}
             aria-label={t('Zoom Out')}
-            className="p-2 rounded-xl bg-slate-900/90 text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
+            className="p-2.5 rounded-full text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
             title={t('Zoom Out')}
           >
             <ZoomOut className="w-4 h-4" />
@@ -2387,10 +2456,10 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
             type="button"
             onClick={() => setDragMode((prev) => (prev === 'orbit' ? 'pan' : 'orbit'))}
             aria-label={t('Toggle Pan Mode')}
-            className={`p-2 rounded-xl active:scale-95 transition ${
+            className={`p-2.5 rounded-full active:scale-95 transition ${
               dragMode === 'pan'
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
-                : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800'
+                : 'text-slate-300 hover:bg-slate-800'
             }`}
             title={dragMode === 'pan' ? t('1-Finger Pan Active (Tap for Orbit)') : t('Switch to 1-Finger Pan')}
           >
@@ -2406,149 +2475,75 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
       >
-        {/* Quick Planet Selector & Camera Lock Strip */}
-        {bodies.length > 0 && (
-          <div
-            data-tour="bodies-strip"
-            role="region"
-            aria-label={t('Celestial bodies quick selector')}
-            tabIndex={0}
-            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto touch-pan-x no-scrollbar w-full lg:w-auto max-w-full"
-          >
-            <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5 flex items-center gap-1 shrink-0">
-              <Focus className="w-3 h-3 text-cyan-400" aria-hidden="true" /> {t('Bodies:')}
-            </span>
-            {bodies
-              .filter((b) => !b.isDestroyed)
-              .slice(0, 12)
-              .map((b) => {
-                const isSel = b.id === selectedBodyId;
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectBody(b.id);
-                      camSphericalRef.current.desiredTarget.set(b.position.x, 0, b.position.y);
-                      if (cameraFollow) frameCloseUp(b);
-                    }}
-                    onDoubleClick={() => {
-                      onSelectBody(b.id);
-                      setCameraFollow(true);
-                      setActiveCamPreset('closeup');
-                      frameCloseUp(b);
-                    }}
-                    className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium transition-all ${
-                      isSel
-                        ? 'bg-cyan-500/25 text-white border border-cyan-400 shadow-[0_0_12px_rgba(0,240,255,0.3)]'
-                        : 'bg-slate-900/80 text-slate-300 border border-slate-800 hover:border-slate-600 hover:text-white'
-                    }`}
-                  >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: b.color }}
-                    />
-                    <span className="truncate max-w-[80px]">{bodyName(b.name)}</span>
-                  </button>
-                );
-              })}
+        <div className="w-full lg:w-auto max-w-full overflow-hidden bg-slate-950 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-700/60 rounded-3xl shadow-2xl">
+          {/* Tap a world to look at it, double-tap to follow it */}
+          {bodies.length > 0 && (
+            <div
+              data-tour="bodies-strip"
+              role="region"
+              aria-label={t('Celestial bodies quick selector')}
+              tabIndex={0}
+              className="flex items-stretch gap-0.5 px-2 pt-1.5 pb-1 overflow-x-auto touch-pan-x no-scrollbar border-b border-slate-800/80"
+            >
+              {bodies
+                .filter((b) => !b.isDestroyed)
+                .slice(0, 12)
+                .map((b) => {
+                  const isSel = b.id === selectedBodyId;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      aria-pressed={isSel}
+                      onClick={() => {
+                        onSelectBody(b.id);
+                        camSphericalRef.current.desiredTarget.set(b.position.x, 0, b.position.y);
+                        if (cameraFollow) frameCloseUp(b);
+                      }}
+                      onDoubleClick={() => {
+                        onSelectBody(b.id);
+                        setCameraFollow(true);
+                        setActiveCamPreset('closeup');
+                        frameCloseUp(b);
+                      }}
+                      className={`shrink-0 min-w-[52px] flex flex-col items-center gap-1 px-1.5 py-1 rounded-2xl text-[11px] font-medium transition active:scale-95 ${
+                        isSel ? 'bg-cyan-500/20 text-white' : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      <span
+                        className={`w-6 h-6 rounded-full ${isSel ? 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-950' : ''}`}
+                        style={{
+                          background: `radial-gradient(circle at 32% 28%, #ffffff 0%, ${b.color} 38%, #020617 115%)`,
+                          boxShadow: `0 0 10px ${b.color}55`,
+                        }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate max-w-[72px] leading-tight">{bodyName(b.name)}</span>
+                    </button>
+                  );
+                })}
+            </div>
+          )}
+
+          {/* Camera views and planet size */}
+          <div data-tour="camera-presets" className="grid grid-cols-5 lg:flex lg:justify-center gap-1 p-1.5">
+            {dockButtons.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={d.onClick}
+                aria-pressed={d.active}
+                title={d.title}
+                className={`min-w-0 min-h-[44px] lg:min-h-[34px] px-1 lg:px-3 rounded-2xl flex flex-col lg:flex-row items-center justify-center gap-0.5 lg:gap-1.5 text-[11px] lg:text-xs font-semibold whitespace-nowrap transition active:scale-95 ${
+                  d.active ? d.activeClass : 'text-slate-300 hover:bg-slate-800/80'
+                }`}
+              >
+                <d.Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="lg:hidden truncate max-w-full">{d.short}</span>
+                <span className="hidden lg:inline">{d.long}</span>
+              </button>
+            ))}
           </div>
-        )}
-
-        {/* 3D Camera Angles & Scale Controls */}
-        <div
-          data-tour="camera-presets"
-          className="flex flex-wrap items-center justify-center gap-1 px-2 sm:px-3 py-1.5 bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl text-[11px] sm:text-xs w-full lg:w-auto"
-        >
-          <span className="hidden sm:flex text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-1 items-center gap-1 shrink-0">
-            <Camera className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> {t('3D View:')}
-          </span>
-
-          <button
-            type="button"
-            onClick={() => applyCameraPreset('cinema')}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
-              activeCamPreset === 'cinema' && !cameraFollow
-                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-            title={t('See everything at once')}
-          >
-            <Move3d className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{t('All')}</span>
-            <span className="hidden sm:inline">{t('Overview')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => applyCameraPreset('funnel')}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
-              activeCamPreset === 'funnel' && !cameraFollow
-                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-            title={t('See from the side how heavy objects bend space')}
-          >
-            <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{t('Gravity')}</span>
-            <span className="hidden sm:inline">{t('See Gravity')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => applyCameraPreset('top')}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
-              activeCamPreset === 'top' && !cameraFollow
-                ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-            title={t('Look straight down, like a map')}
-          >
-            <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{t('Top')}</span>
-            <span className="hidden sm:inline">{t('Top Map')}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = !cameraFollow;
-              setCameraFollow(next);
-              if (next) {
-                setActiveCamPreset('closeup');
-                const sel =
-                  bodies.find((b) => b.id === selectedBodyId) || bodies[3] || bodies[0];
-                if (sel) frameCloseUp(sel);
-              }
-            }}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
-              cameraFollow
-                ? 'bg-fuchsia-500 text-white font-bold shadow-md shadow-fuchsia-500/30'
-                : 'text-slate-300 hover:bg-slate-800'
-            }`}
-            title={t('Lock 3D camera onto selected planet and zoom in close')}
-          >
-            <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{cameraFollow ? t('Following') : t('Follow')}</span>
-            <span className="hidden sm:inline">{cameraFollow ? t('Following Planet') : t('Follow Selected')}</span>
-          </button>
-
-          <div className="hidden sm:block w-[1px] h-4 bg-slate-800 mx-0.5" />
-
-          <button
-            type="button"
-            onClick={() => setHeroScale((prev) => !prev)}
-            className={`px-2 sm:px-2.5 py-1 rounded-xl font-mono text-[11px] transition flex items-center gap-1 whitespace-nowrap ${
-              heroScale
-                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                : 'bg-slate-900 text-slate-400 border border-slate-800'
-            }`}
-            title={t('Draw planets bigger so they are easy to see, or smaller')}
-          >
-            <Maximize2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{heroScale ? t('Big') : t('Small')}</span>
-            <span className="hidden sm:inline">{heroScale ? t('Planets: Big') : t('Planets: Small')}</span>
-          </button>
         </div>
       </div>
       )}

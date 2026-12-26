@@ -114,8 +114,6 @@ export const HI: Record<string, string> = {
   '1-Finger Pan Active (Tap for Orbit)': 'एक उँगली से खिसकाना चालू (घुमाने के लिए टैप करें)',
   'Switch to 1-Finger Pan': 'एक उँगली से खिसकाएँ',
   'Celestial bodies quick selector': 'पिंड चुनें',
-  'Bodies:': 'पिंड:',
-  '3D View:': '3D दृश्य:',
   Orbit: 'कक्षा',
   '3D Orbit': '3D कक्षा',
   Funnel: 'कीप',

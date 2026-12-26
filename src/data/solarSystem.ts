@@ -140,24 +140,25 @@ export function createSolarSystem(engine: GravityEngine): CelestialBodyData[] {
     spinSpeed: 0.12,
     isDestroyed: false,
   };
-  const earth = planet('Earth', 'terrestrial', 8.0, 1.45, 82, -0.75, '#38bdf8', 288);
-  const saturn = planet('Saturn', 'gas_giant', 12.0, 3.2, 224, 0.35, '#fde047', 134);
+  const earth = planet('Earth', 'terrestrial', 8.0, 1.45, 82, -2.0, '#38bdf8', 288);
+  const saturn = planet('Saturn', 'gas_giant', 8.0, 2.9, 196, -0.7, '#fde047', 134);
   saturn.rings = {
     innerRadius: saturn.radius * 1.4,
-    outerRadius: saturn.radius * 2.8,
+    outerRadius: saturn.radius * 2.4,
     color: '#fef08a',
   };
 
+  // The outer planets start near the camera's line of sight, so a tall phone screen shows them all
   const bodies = [
     sun,
-    planet('Mercury', 'terrestrial', 0.055, 0.85, 34, 0.4, '#94a3b8', 440),
-    planet('Venus', 'terrestrial', 0.815, 1.25, 54, 2.1, '#eab308', 737),
+    planet('Mercury', 'terrestrial', 0.055, 0.85, 34, -2.6, '#94a3b8', 440),
+    planet('Venus', 'terrestrial', 0.815, 1.25, 54, 0.3, '#eab308', 737),
     earth,
-    planet('Mars', 'terrestrial', 0.5, 0.75, 114, 1.15, '#ef4444', 210),
-    planet('Jupiter', 'gas_giant', 24.0, 3.8, 162, -2.35, '#fb923c', 165),
+    planet('Mars', 'terrestrial', 0.5, 0.75, 110, 2.5, '#ef4444', 210),
+    planet('Jupiter', 'gas_giant', 14.0, 3.2, 148, -1.47, '#fb923c', 165),
     saturn,
-    planet('Uranus', 'gas_giant', 1.5, 2.0, 292, 2.6, '#7dd3d8', 78),
-    planet('Neptune', 'gas_giant', 1.7, 1.95, 356, -1.5, '#4f7ddb', 73),
+    planet('Uranus', 'gas_giant', 1.5, 2.0, 234, -1.22, '#7dd3d8', 78),
+    planet('Neptune', 'gas_giant', 1.7, 1.95, 268, -0.95, '#4f7ddb', 73),
   ];
 
   const moon = engine.createStableMoon(earth, bodies, { id: 'moon', name: 'Moon', color: '#cbd5e1' });
