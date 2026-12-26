@@ -25,6 +25,7 @@ import {
   Crown,
   HelpCircle,
   Languages,
+  Medal,
 } from 'lucide-react';
 import { WorkbenchMode } from '../types';
 import { useMonetization } from '../monetization/MonetizationContext';
@@ -54,6 +55,9 @@ interface TopHeaderProps {
   onStartTour?: () => void;
   isDrawerOpen?: boolean;
   onToggleDrawer?: () => void;
+  onOpenJourney: () => void;
+  /** Today's challenge is still waiting */
+  journeyHasNews: boolean;
 }
 
 export const TopHeader: React.FC<TopHeaderProps> = ({
@@ -80,6 +84,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
   onStartTour,
   isDrawerOpen = false,
   onToggleDrawer,
+  onOpenJourney,
+  journeyHasNews,
 }) => {
   const t = useT();
   const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
@@ -179,17 +185,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             </div>
           </div>
 
-          {onStartTour && (
-            <button
-              type="button"
-              onClick={onStartTour}
-              aria-label={t('Start Tutorial')}
-              title={t('Start Interactive Tutorial')}
-              className="lg:hidden min-w-[30px] min-h-[30px] flex items-center justify-center rounded-xl bg-slate-900/90 border border-slate-700/80 text-cyan-300 hover:bg-slate-800 hover:border-cyan-400/60 transition shrink-0"
-            >
-              <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onOpenJourney}
+            aria-label={t('My Journey')}
+            title={t('My Journey')}
+            className="relative lg:hidden min-w-[30px] min-h-[30px] flex items-center justify-center rounded-xl bg-slate-900/90 border border-slate-700/80 text-amber-300 hover:bg-slate-800 transition shrink-0"
+          >
+            <Medal className="w-4 h-4" aria-hidden="true" />
+            {journeyHasNews && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-fuchsia-500 ring-2 ring-slate-950" aria-hidden="true" />
+              )}
+          </button>
         </div>
 
         {/* Mobile Quick Controls (Play/Pause, Speed & Visuals Drawer, Pro, Share) */}
@@ -428,6 +435,18 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           <Crown className="w-3.5 h-3.5 text-amber-300" />
           <span className="sr-only xl:not-sr-only">{isPro ? 'PRO ✓' : t('Go Pro')}</span>
         </button>
+        <button
+          type="button"
+          onClick={onOpenJourney}
+          aria-label={t('My Journey')}
+          className="relative p-1.5 text-amber-300 hover:text-amber-100 rounded-lg hover:bg-slate-800 transition"
+          title={t('My Journey')}
+        >
+          <Medal className="w-3.5 h-3.5" aria-hidden="true" />
+          {journeyHasNews && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-fuchsia-500 ring-2 ring-slate-950" aria-hidden="true" />
+              )}
+        </button>
         {onStartTour && (
           <button
             type="button"
@@ -561,6 +580,20 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               <Languages className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
               <span>{otherLanguage === 'hi' ? 'हिन्दी' : 'English'}</span>
             </button>
+            {onStartTour && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileToolsOpen(false);
+                  onStartTour();
+                }}
+                aria-label={t('Start Tutorial')}
+                className="min-h-[30px] px-2 py-1 rounded-lg text-[11px] text-slate-300 hover:bg-slate-800 flex items-center gap-1 transition"
+              >
+                <HelpCircle className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
+                <span>{t('Help')}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {

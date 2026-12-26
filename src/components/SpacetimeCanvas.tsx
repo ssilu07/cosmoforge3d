@@ -72,6 +72,8 @@ export interface SpacetimeCanvasHandle {
     options?: CaptureCompositeOptions
   ) => { stream: MediaStream; stop: () => void } | null;
   applyCameraPreset: (preset: 'cinema' | 'funnel' | 'top' | 'closeup') => void;
+  /** Looks across the center towards something coming in from `angle` (radians). */
+  watchArrivalFrom: (angle: number) => void;
 }
 
 interface SpacetimeCanvasProps {
@@ -367,6 +369,17 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     }
   }, [frameCloseUp, onGravityView]);
 
+  const watchArrivalFrom = useCallback(
+    (angle: number) => {
+      applyCameraPreset('cinema');
+      const cam = camSphericalRef.current;
+      cam.desiredYaw = Math.atan2(-Math.cos(angle), -Math.sin(angle));
+      cam.desiredDistance *= 1.1;
+      cam.desiredTarget.set(Math.cos(angle) * 60, 0, Math.sin(angle) * 60);
+    },
+    [applyCameraPreset]
+  );
+
   useEffect(() => {
     applyCameraPreset('cinema');
   }, [isSolarSystem, applyCameraPreset]);
@@ -503,8 +516,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         };
       },
       applyCameraPreset,
+      watchArrivalFrom,
     }),
-    [applyCameraPreset, drawCompositeFrame]
+    [applyCameraPreset, watchArrivalFrom, drawCompositeFrame]
   );
 
   // Raycast screen pixel (clientX, clientY) onto the horizontal 3D orbital plane (Y = 0)
@@ -724,12 +738,16 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const orbitLines = new Map<string, { line: THREE.Line; attr: THREE.BufferAttribute; arr: Float32Array }>();
     const updateOrbitLines = (all: CelestialBodyData[], selectedId: string | null, refresh: boolean) => {
       const shown = isSolarRef.current && showTrajRef.current;
-      const center = all[0];
+      // Normally the Sun; whatever swallowed it afterwards
+      const center =
+        all[0] && all[0].isDestroyed
+          ? all.reduce((best, b) => (!b.isDestroyed && (best.isDestroyed || b.mass > best.mass) ? b : best))
+          : all[0];
       const live = new Set<string>();
       if (shown && center) {
         for (let n = 1; n < all.length; n++) {
           const b = all[n];
-          if (b.isDestroyed || b.type === 'moon') continue;
+          if (b.isDestroyed || b === center || b.type === 'moon' || b.type === 'black_hole') continue;
           live.add(b.id);
           let rec = orbitLines.get(b.id);
           if (!rec) {
@@ -2242,7 +2260,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
             </span>
             {bodies
               .filter((b) => !b.isDestroyed)
-              .slice(0, 10)
+              .slice(0, 12)
               .map((b) => {
                 const isSel = b.id === selectedBodyId;
                 return (

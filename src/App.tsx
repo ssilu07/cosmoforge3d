@@ -17,7 +17,9 @@ import { SpacetimeCanvas, ExplosionEventData, SpacetimeCanvasHandle } from './co
 import { TopHeader } from './components/TopHeader';
 import { CelestialDrawer } from './components/CelestialDrawer';
 import { TelemetryInspector } from './components/TelemetryInspector';
-import { PuzzleOverlay, PUZZLE_MISSIONS } from './components/PuzzleOverlay';
+import { DAILY_PUZZLE_INDEX, PuzzleOverlay, PUZZLE_MISSIONS } from './components/PuzzleOverlay';
+import { JourneyDialog } from './components/JourneyDialog';
+import { BlackHoleTrial, TRIAL_SECONDS, TrialState } from './components/BlackHoleTrial';
 import { RealMissionsOverlay } from './components/RealMissionsOverlay';
 import { GUIDED_LABS, GuidedLabsOverlay } from './components/GuidedLabsOverlay';
 import { DirectorDock } from './components/DirectorDock';
@@ -28,6 +30,21 @@ import { SimulatedAdModal } from './components/SimulatedAdModal';
 import { useMonetization } from './monetization/MonetizationContext';
 import { REAL_MISSIONS } from './data/realMissions';
 import { createSolarSystem, realFactsFor } from './data/solarSystem';
+import { createDailyChallenge, DailyChallenge, toDateKey } from './data/dailyChallenge';
+import {
+  Badge,
+  completeDaily,
+  DailyRecord,
+  earnedBadges,
+  isBlackHoleTrialUsed,
+  Journey,
+  JourneyEvent,
+  loadDailyRecord,
+  loadJourney,
+  markBlackHoleTrialUsed,
+  rankFor,
+  recordEvent,
+} from './journey';
 import {
   buildShareableUniverse,
   decodeUniverseState,
@@ -62,6 +79,9 @@ declare global {
   }
 }
 
+/** Direction the free-trial black hole comes from, in radians */
+const TRIAL_ARRIVAL_ANGLE = 2.6;
+
 export const App: React.FC = () => {
   const t = useT();
   const language = getLanguage();
@@ -69,6 +89,9 @@ export const App: React.FC = () => {
   const audio = useMemo(() => new CosmicAudioSynth(), []);
   const {
     requireAccess,
+    isUnlocked,
+    startTrial,
+    endTrial,
     maybeShowInterstitial,
     setBannerSuppressed,
     paywallRequest,
@@ -185,6 +208,64 @@ export const App: React.FC = () => {
 
   const rewindBuffer = useMemo(() => new RewindBuffer(), []);
   const [puzzleStars, setPuzzleStars] = useState<PuzzleStars>(loadPuzzleStars);
+
+  // Daily challenge, badges and rank
+  const [dailyChallenge, setDailyChallenge] = useState<DailyChallenge>(() => createDailyChallenge(toDateKey(new Date())));
+  const dailyChallengeRef = useRef<DailyChallenge>(dailyChallenge);
+  dailyChallengeRef.current = dailyChallenge;
+  const [dailyRecord, setDailyRecord] = useState<DailyRecord>(loadDailyRecord);
+  const [journey, setJourney] = useState<Journey>(loadJourney);
+  const journeyRef = useRef<Journey>(journey);
+  const [isJourneyOpen, setIsJourneyOpen] = useState<boolean>(false);
+  const [newBadges, setNewBadges] = useState<{ badge: Badge; rank: string | null }[]>([]);
+  const earnedIdsRef = useRef<Set<string> | null>(null);
+  if (earnedIdsRef.current === null) {
+    earnedIdsRef.current = new Set(earnedBadges({ journey, stars: puzzleStars, daily: dailyRecord }).map((b) => b.id));
+  }
+
+  /** Announces badges that the saved progress now qualifies for. */
+  const checkBadges = useCallback(() => {
+    const known = earnedIdsRef.current!;
+    const fresh = earnedBadges({
+      journey: journeyRef.current,
+      stars: loadPuzzleStars(),
+      daily: loadDailyRecord(),
+    }).filter((b) => !known.has(b.id));
+    if (fresh.length === 0) return;
+    const announced = fresh.map((badge) => {
+      const before = rankFor(known.size).name;
+      known.add(badge.id);
+      const after = rankFor(known.size).name;
+      return { badge, rank: after !== before ? after : null };
+    });
+    setNewBadges((queue) => [...queue, ...announced]);
+  }, []);
+
+  const track = useCallback(
+    (event: JourneyEvent) => {
+      const next = recordEvent(journeyRef.current, event);
+      if (next === journeyRef.current) return;
+      journeyRef.current = next;
+      setJourney(next);
+      checkBadges();
+    },
+    [checkBadges]
+  );
+
+  useEffect(() => {
+    if (newBadges.length === 0) return;
+    const timer = window.setTimeout(() => setNewBadges((queue) => queue.slice(1)), 4000);
+    return () => window.clearTimeout(timer);
+  }, [newBadges]);
+
+  useEffect(() => {
+    if (mode === 'solar_system' && selectedBodyId) track({ planet: selectedBodyId });
+  }, [mode, selectedBodyId, track]);
+
+  // One free minute with a black hole
+  const [trial, setTrial] = useState<TrialState | null>(null);
+  const [hasBlackHoleTrial, setHasBlackHoleTrial] = useState<boolean>(() => !isBlackHoleTrialUsed());
+  const swallowedRef = useRef<number>(0);
 
   // A sandbox opened from someone's link must not overwrite the player's own saved one
   const isSandboxBorrowedRef = useRef<boolean>(false);
@@ -389,6 +470,8 @@ export const App: React.FC = () => {
       if (paywallRequest) {
         if (!isPurchaseBusy) closePaywall();
       } else if (isShareOpen) setIsShareOpen(false);
+      else if (isJourneyOpen) setIsJourneyOpen(false);
+      else if (trial && trial.phase !== 'running') handleCloseTrial();
       else if (isTourOpen) setIsTourOpen(false);
       else if (isDirectorMode) {
         if (isRecording) handleToggleRecording();
@@ -407,13 +490,19 @@ export const App: React.FC = () => {
   // Suppress banner ads cleanly while in Director Mode, Share Dialog, Onboarding Tour, Mobile Forge Drawer, or Paywall Modal
   useEffect(() => {
     setBannerSuppressed(
-      isDirectorMode || isShareOpen || isTourOpen || isDrawerOpen || Boolean(paywallRequest)
+      isDirectorMode ||
+        isShareOpen ||
+        isTourOpen ||
+        isDrawerOpen ||
+        isJourneyOpen ||
+        trial !== null ||
+        Boolean(paywallRequest)
     );
-  }, [isDirectorMode, isShareOpen, isTourOpen, isDrawerOpen, paywallRequest, setBannerSuppressed]);
+  }, [isDirectorMode, isShareOpen, isTourOpen, isDrawerOpen, isJourneyOpen, trial, paywallRequest, setBannerSuppressed]);
 
   // Handle Mode Change
-  const handleModeChange = (newMode: WorkbenchMode) => {
-    if (newMode !== mode) {
+  const handleModeChange = (newMode: WorkbenchMode, withAd = true) => {
+    if (newMode !== mode && withAd) {
       void maybeShowInterstitial(`mode_switch:${newMode}`);
     }
     void saveSandbox();
@@ -461,14 +550,109 @@ export const App: React.FC = () => {
       setIsPaused(false);
       setTimeScale(mission.recommendedTimeScale);
     } else if (newMode === 'puzzles') {
-      setPuzzleIndex(0);
-      resetPuzzleRun();
-      loadBodies(PUZZLE_MISSIONS[0].setup());
       setDirectorCaption('');
       setIsPaused(false);
       setTimeScale(1.0);
+      // Newcomers start with puzzle 1; everyone else gets today's challenge until it is done
+      if (puzzleStars[PUZZLE_MISSIONS[0].id] && dailyRecord.last !== toDateKey(new Date())) {
+        openDaily();
+      } else {
+        setPuzzleIndex(0);
+        resetPuzzleRun();
+        loadBodies(PUZZLE_MISSIONS[0].setup());
+      }
     }
   };
+
+  /** Shows (or restarts) the challenge of the current day. */
+  const openDaily = () => {
+    const today = toDateKey(new Date());
+    const challenge = today === dailyChallenge.dateKey ? dailyChallenge : createDailyChallenge(today);
+    setDailyChallenge(challenge);
+    setPuzzleIndex(DAILY_PUZZLE_INDEX);
+    resetPuzzleRun();
+    loadBodies(challenge.setup());
+    setSelectedBodyId(null);
+    setSelectedPreset(challenge.launchType);
+    setIsSlingshotActive(true);
+    setShowHabitableZone(challenge.showHabitableZone);
+    setIsPaused(false);
+  };
+
+  const handleStartTrial = () => {
+    markBlackHoleTrialUsed();
+    setHasBlackHoleTrial(false);
+    handleModeChange('solar_system', false);
+    // This path meets most of the planets and the Sun within the minute, and stays in view
+    const angle = TRIAL_ARRIVAL_ANGLE;
+    const heading = angle + Math.PI + 0.15;
+    loadBodies([
+      ...createSolarSystem(engine),
+      {
+        id: 'trial_black_hole',
+        name: 'Black Hole',
+        type: 'black_hole',
+        mass: 50000,
+        radius: 11,
+        position: { x: Math.cos(angle) * 340, y: Math.sin(angle) * 340 },
+        velocity: { x: Math.cos(heading) * 6, y: Math.sin(heading) * 6 },
+        color: '#8b5cf6',
+        trail: [],
+        temperature: 10,
+        coreFuel: 0,
+        spinAngle: 0,
+        spinSpeed: 0.45,
+        isDestroyed: false,
+      },
+    ]);
+    setSelectedBodyId(null);
+    swallowedRef.current = 0;
+    startTrial('body:black_hole');
+    setTrial({ phase: 'running', left: TRIAL_SECONDS });
+    track('black_hole');
+  };
+
+  const finishTrial = () => {
+    const staysUnlocked = endTrial();
+    if (staysUnlocked) {
+      setTrial(null);
+      return;
+    }
+    if (selectedPreset === 'black_hole') {
+      setSelectedPreset('terrestrial');
+      setIsSlingshotActive(false);
+    }
+    if (mode === 'solar_system' && !isDirectorMode) {
+      setTrial({ phase: 'ended', swallowed: swallowedRef.current });
+    } else {
+      setTrial(null);
+      triggerEventToast(t('Your free minute is over'));
+    }
+  };
+
+  const handleCloseTrial = () => {
+    if (trial?.phase === 'ended') {
+      initSolarSystem();
+      canvasHandleRef.current?.applyCameraPreset('cinema');
+    }
+    setTrial(null);
+  };
+
+  // The countdown waits while the app is hidden or paused, or another dialog is open
+  const isTrialRunning = trial?.phase === 'running';
+  const trialTickRef = useRef<() => void>(() => {});
+  trialTickRef.current = () => {
+    if (trial?.phase !== 'running' || document.hidden || isPaused) return;
+    if (paywallRequest || isShareOpen || isJourneyOpen) return;
+    if (trial.left <= 1) finishTrial();
+    else setTrial({ phase: 'running', left: trial.left - 1 });
+  };
+  useEffect(() => {
+    if (!isTrialRunning) return;
+    canvasHandleRef.current?.watchArrivalFrom(TRIAL_ARRIVAL_ANGLE);
+    const timer = window.setInterval(() => trialTickRef.current(), 1000);
+    return () => window.clearInterval(timer);
+  }, [isTrialRunning]);
 
   // In the Solar System the grid comes and goes with the gravity view, unless the player set it
   const handleGravityView = useCallback((active: boolean) => {
@@ -588,7 +772,9 @@ export const App: React.FC = () => {
     }
     audio.playLaunchBurst();
     triggerEventToast(t('🚀 Launched {name}!', { name: bodyName(launchedName) }));
-  }, [selectedPreset, isMobile, mode, audio, triggerEventToast]);
+    track('launch');
+    if (selectedPreset === 'black_hole') track('black_hole');
+  }, [selectedPreset, isMobile, mode, audio, triggerEventToast, track]);
 
   // Interactive Orbital Thrusters (Absolute or Relative-to-Target Δv Burns)
   const handleAdjustVelocity = useCallback(
@@ -712,6 +898,7 @@ export const App: React.FC = () => {
     setBodies((prev) => [...prev, newMoon]);
     setSelectedBodyId(moonId);
     audio.playLaunchBurst();
+    track('moon');
     triggerEventToast(t('🌙 Added a moon in orbit around {name}!', { name: bodyName(parent.name) }));
   };
 
@@ -748,6 +935,7 @@ export const App: React.FC = () => {
             : b
         )
       );
+      track('supernova');
       triggerEventToast(t('💥 SUPERNOVA! {name} collapsed into a Relativistic Pulsar!', { name: bodyName(target.name) }));
     } else {
       setBodies((prev) =>
@@ -816,11 +1004,15 @@ export const App: React.FC = () => {
                 type: 'collision',
               },
             ]);
+            track('crash');
+            if (primary.type === 'black_hole') swallowedRef.current++;
             triggerEventToast(
-              t('💥 {small} crashed into {big}!', {
-                small: bodyName(secondary.name),
-                big: bodyName(primary.name),
-              })
+              primary.type === 'black_hole'
+                ? t('🕳️ The black hole swallowed {name}!', { name: bodyName(secondary.name) })
+                : t('💥 {small} crashed into {big}!', {
+                    small: bodyName(secondary.name),
+                    big: bodyName(primary.name),
+                  })
             );
           });
 
@@ -839,6 +1031,7 @@ export const App: React.FC = () => {
                 type: 'roche',
               },
             ]);
+            track('rings');
             triggerEventToast(
               t('🪐 Roche Limit Crossed! {moon} shattered into 3D Rings around {planet}!', {
                 moon: bodyName(moon.name),
@@ -860,7 +1053,8 @@ export const App: React.FC = () => {
           // Advance Elapsed Clock for Missions / Puzzles
           const shouldSyncUi = structureChanged || now - lastUiSyncTime >= 125;
           if (modeRef.current === 'puzzles') {
-            const puzzle = PUZZLE_MISSIONS[puzzleIndexRef.current];
+            const isDaily = puzzleIndexRef.current === DAILY_PUZZLE_INDEX;
+            const puzzle = isDaily ? dailyChallengeRef.current : PUZZLE_MISSIONS[puzzleIndexRef.current];
             // Hold-type puzzles only accumulate time while the objective is actually being met
             const isHolding = puzzle.isHolding?.(currentBodies) ?? true;
             const nextElapsed = isHolding ? puzzleElapsedRef.current + effectiveDt : 0;
@@ -868,7 +1062,11 @@ export const App: React.FC = () => {
             if (shouldSyncUi && !puzzleWonRef.current) {
               const result = puzzle.evaluate(currentBodies, nextElapsed);
               puzzleWonRef.current = result.status === 'victory';
-              if (puzzleWonRef.current) setPuzzleStars(savePuzzleStars(puzzle.id, result.stars));
+              if (puzzleWonRef.current) {
+                if (isDaily) setDailyRecord(completeDaily(dailyChallengeRef.current.dateKey, result.stars));
+                else setPuzzleStars(savePuzzleStars(puzzle.id, result.stars));
+                checkBadges();
+              }
               setPuzzleElapsed(nextElapsed);
               setPuzzleResult(result);
             }
@@ -889,7 +1087,7 @@ export const App: React.FC = () => {
 
     animId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animId);
-  }, [engine, audio]);
+  }, [engine, audio, track, checkBadges]);
 
   // Cleanup MediaRecorder on unmount
   useEffect(() => {
@@ -940,7 +1138,7 @@ export const App: React.FC = () => {
         : mode === 'labs'
         ? t(GUIDED_LABS[labIndex]?.title ?? 'Labs')
         : mode === 'puzzles'
-        ? t(PUZZLE_MISSIONS[puzzleIndex]?.title ?? 'Puzzles')
+        ? t(puzzleIndex === DAILY_PUZZLE_INDEX ? dailyChallenge.title : (PUZZLE_MISSIONS[puzzleIndex]?.title ?? 'Puzzles'))
         : mode === 'solar_system'
         ? t('Solar System Simulation')
         : t('Custom Gravity Sandbox'));
@@ -950,7 +1148,7 @@ export const App: React.FC = () => {
       totalMass: `${totalMassNum.toLocaleString(undefined, { maximumFractionDigits: 1 })} M⊕`,
       dominantName: dominant ? bodyName(dominant.name) : '—',
     };
-  }, [activeBodies, directorCaption, mode, currentRealMission, puzzleIndex, labIndex, language]);
+  }, [activeBodies, directorCaption, mode, currentRealMission, puzzleIndex, dailyChallenge, labIndex, language]);
 
   const saveWithToast = async (blob: Blob, filename: string, savedMessage: string) => {
     try {
@@ -984,7 +1182,7 @@ export const App: React.FC = () => {
         showSpacetimeGrid,
         showVelocityVectors,
         missionIndex: mode === 'missions' ? missionIndex : undefined,
-        puzzleIndex: mode === 'puzzles' ? puzzleIndex : undefined,
+        puzzleIndex: mode === 'puzzles' && puzzleIndex !== DAILY_PUZZLE_INDEX ? puzzleIndex : undefined,
         labIndex: mode === 'labs' ? labIndex : undefined,
         showHabitableZone,
         caption: directorCaption.trim() || undefined,
@@ -1099,7 +1297,9 @@ export const App: React.FC = () => {
 
       {/* Live Cosmic Event Toast Notification */}
       {eventToast && !isDirectorMode && !isTourOpen && (
-        <div className="absolute top-[8.75rem] lg:top-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/95 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)]">
+        <div
+          className={`absolute ${isTrialRunning ? 'top-[10.25rem] lg:top-[7.5rem]' : 'top-[8.75rem] lg:top-20'} left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/95 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)]`}
+        >
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
           <span className="truncate">{eventToast}</span>
         </div>
@@ -1152,11 +1352,22 @@ export const App: React.FC = () => {
             }}
             isDrawerOpen={isDrawerOpen}
             onToggleDrawer={() => setIsDrawerOpen((prev) => !prev)}
+            onOpenJourney={() => {
+              setIsDrawerOpen(false);
+              setIsJourneyOpen(true);
+            }}
+            journeyHasNews={dailyRecord.last !== dailyChallenge.dateKey}
           />
 
           <CelestialDrawer
             selectedPreset={selectedPreset}
+            hasBlackHoleTrial={hasBlackHoleTrial}
             onSelectPreset={(type) => {
+              if (type === 'black_hole' && hasBlackHoleTrial && !isUnlocked('body:black_hole')) {
+                setIsDrawerOpen(false);
+                setTrial({ phase: 'offer' });
+                return;
+              }
               requireAccess(`body:${type}`, BODY_TYPE_NAMES[type], () => {
                 setSelectedPreset(type);
                 setIsSlingshotActive(true);
@@ -1252,6 +1463,7 @@ export const App: React.FC = () => {
               activeMissionIndex={puzzleIndex}
               onSelectMissionIndex={(idx) => {
                 setPuzzleIndex(idx);
+                setShowHabitableZone(false);
                 resetPuzzleRun();
               }}
               onLoadMissionBodies={(newBodies) => {
@@ -1260,11 +1472,18 @@ export const App: React.FC = () => {
               }}
               evalResult={puzzleResult}
               onResetMission={() => {
+                if (puzzleIndex === DAILY_PUZZLE_INDEX) {
+                  openDaily();
+                  return;
+                }
                 void maybeShowInterstitial('puzzle_reset');
                 resetPuzzleRun();
                 loadBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
               }}
               bestStars={puzzleStars}
+              daily={dailyChallenge}
+              dailyRecord={dailyRecord}
+              onSelectDaily={openDaily}
             />
           )}
         </>
@@ -1321,6 +1540,52 @@ export const App: React.FC = () => {
         }}
         onSkip={() => setIsTourOpen(false)}
       />
+
+      {trial && !isDirectorMode && (
+        <BlackHoleTrial
+          state={trial}
+          onStart={handleStartTrial}
+          onClose={handleCloseTrial}
+          onSeePro={() => {
+            handleCloseTrial();
+            requireAccess('body:black_hole', BODY_TYPE_NAMES.black_hole, () => {
+              setSelectedPreset('black_hole');
+              setIsSlingshotActive(true);
+            });
+          }}
+        />
+      )}
+
+      {isJourneyOpen && (
+        <JourneyDialog
+          snapshot={{ journey, stars: puzzleStars, daily: dailyRecord }}
+          challengeTitle={dailyChallenge.title}
+          isTodayDone={dailyRecord.last === dailyChallenge.dateKey}
+          onPlayToday={() => {
+            setIsJourneyOpen(false);
+            handleModeChange('puzzles', false);
+            openDaily();
+          }}
+          onClose={() => setIsJourneyOpen(false)}
+        />
+      )}
+
+      {newBadges.length > 0 && !isDirectorMode && (
+        <div
+          role="status"
+          className="fixed left-1/2 -translate-x-1/2 bottom-36 z-50 pointer-events-none flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-slate-950 border border-amber-400/70 shadow-[0_0_30px_rgba(245,158,11,0.4)] whitespace-nowrap"
+        >
+          <span className="text-2xl" aria-hidden="true">
+            {newBadges[0].badge.icon}
+          </span>
+          <span>
+            <span className="block text-[11px] text-amber-200">
+              {newBadges[0].rank ? t('New badge! Your rank is now {rank}', { rank: t(newBadges[0].rank) }) : t('New badge!')}
+            </span>
+            <span className="block text-sm font-bold text-slate-100">{t(newBadges[0].badge.title)}</span>
+          </span>
+        </div>
+      )}
 
       {/* 6. Monetization Modals: Pro Paywall & Web-Only Ad Preview */}
       <PaywallModal />

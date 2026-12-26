@@ -59,6 +59,10 @@ interface MonetizationContextValue {
   /** Remaining ms for a rewarded temporary unlock, or 0 if not temp-unlocked. */
   getTempUnlockRemainingMs: (key: FeatureKey) => number;
 
+  /** Opens one feature until `endTrial`, which returns whether it stays unlocked anyway. Not saved. */
+  startTrial: (key: FeatureKey) => void;
+  endTrial: () => boolean;
+
   /** Runs `action` immediately if unlocked, otherwise opens the Paywall modal. */
   requireAccess: (key: FeatureKey, label: string, action: () => void) => void;
 
@@ -264,13 +268,19 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     [rewardedUnlocks]
   );
 
+  const [trialKey, setTrialKey] = useState<FeatureKey | null>(null);
+  const endTrial = useCallback((): boolean => {
+    setTrialKey(null);
+    return isPro || (trialKey !== null && getTempUnlockRemainingMs(trialKey) > 0);
+  }, [isPro, trialKey, getTempUnlockRemainingMs]);
+
   const isUnlocked = useCallback(
     (key: FeatureKey): boolean => {
-      if (isPro) return true;
+      if (isPro || key === trialKey) return true;
       if (!isFeaturePremiumByDefault(key)) return true;
       return getTempUnlockRemainingMs(key) > 0;
     },
-    [isPro, getTempUnlockRemainingMs]
+    [isPro, trialKey, getTempUnlockRemainingMs]
   );
 
   const openPaywall = useCallback((request?: PaywallRequest) => {
@@ -475,6 +485,8 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       clearStatusMessage,
       isUnlocked,
       getTempUnlockRemainingMs,
+      startTrial: setTrialKey,
+      endTrial,
       requireAccess,
       paywallRequest,
       openPaywall,
@@ -500,6 +512,7 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       clearStatusMessage,
       isUnlocked,
       getTempUnlockRemainingMs,
+      endTrial,
       requireAccess,
       paywallRequest,
       openPaywall,

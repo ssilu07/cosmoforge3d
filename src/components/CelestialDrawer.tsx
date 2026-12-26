@@ -18,6 +18,8 @@ interface CelestialDrawerProps {
   onClearUniverse: () => void;
   isOpen?: boolean;
   onClose?: () => void;
+  /** The black hole can still be tried for free */
+  hasBlackHoleTrial?: boolean;
 }
 
 export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
@@ -28,6 +30,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
   onClearUniverse,
   isOpen = false,
   onClose,
+  hasBlackHoleTrial = false,
 }) => {
   const t = useT();
   const { isUnlocked } = useMonetization();
@@ -140,6 +143,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
           <div className="grid grid-cols-2 gap-2">
             {celestialPresets.map((preset) => {
               const locked = !isUnlocked(`body:${preset.type}`);
+              const canTry = locked && preset.type === 'black_hole' && hasBlackHoleTrial;
               return (
                 <div key={preset.type} className="relative">
                   <Icon3D
@@ -156,7 +160,12 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
                       }
                     }}
                   />
-                  {locked && (
+                  {canTry && (
+                    <span className="pointer-events-none absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-full bg-violet-500/30 border border-violet-300/60 text-violet-100 text-[9px] font-bold shadow">
+                      {t('TRY FREE')}
+                    </span>
+                  )}
+                  {locked && !canTry && (
                     <span
                       aria-label={t('Pro feature')}
                       className="pointer-events-none absolute top-1.5 right-1.5 flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-300 text-[8px] font-mono font-bold shadow"

@@ -5,12 +5,17 @@
 
 import React, { useState } from 'react';
 import { CelestialBodyData, PuzzleMission } from '../types';
-import { Award, CheckCircle2, ChevronDown, ChevronUp, Lock, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
+import { Award, CalendarCheck, CheckCircle2, ChevronDown, ChevronUp, Lock, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useMonetization } from '../monetization/MonetizationContext';
 import { nearestLagrangePoint } from '../engine/lagrange';
+import { DailyChallenge } from '../data/dailyChallenge';
+import { DailyRecord } from '../journey';
 import { PuzzleStars } from '../progress';
 import { Message, msg, useT } from '../i18n';
+
+/** Stands for the daily challenge where a puzzle index is expected */
+export const DAILY_PUZZLE_INDEX = -1;
 
 interface PuzzleOverlayProps {
   onLoadMissionBodies: (bodies: CelestialBodyData[]) => void;
@@ -25,6 +30,9 @@ interface PuzzleOverlayProps {
   onResetMission: () => void;
   /** Best saved result per puzzle id */
   bestStars: PuzzleStars;
+  daily: DailyChallenge;
+  dailyRecord: DailyRecord;
+  onSelectDaily: () => void;
 }
 
 /** Orbital energy and periapsis of a body around a central mass (G = 1). */
@@ -469,9 +477,14 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
   evalResult,
   onResetMission,
   bestStars,
+  daily,
+  dailyRecord,
+  onSelectDaily,
 }) => {
   const t = useT();
-  const mission = PUZZLE_MISSIONS[activeMissionIndex];
+  const isDaily = activeMissionIndex === DAILY_PUZZLE_INDEX;
+  const mission = isDaily ? daily : PUZZLE_MISSIONS[activeMissionIndex];
+  const isDailyDone = dailyRecord.last === daily.dateKey;
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { isUnlocked, requireAccess } = useMonetization();
 
@@ -503,6 +516,27 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
       {/* Level Selector Tabs */}
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-800">
         <div className="flex flex-wrap items-center gap-1 py-0.5 min-w-0">
+          <button
+            type="button"
+            onClick={onSelectDaily}
+            className={`min-h-[30px] px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
+              isDaily
+                ? 'bg-fuchsia-600 text-white shadow-md shadow-fuchsia-600/30'
+                : 'bg-fuchsia-950/60 text-fuchsia-200 border border-fuchsia-500/50'
+            }`}
+          >
+            <CalendarCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>{t('Today')}</span>
+            {isDailyDone && (
+              <span
+                className="flex items-center text-amber-300"
+                aria-label={t('Best: {stars} of 3 stars', { stars: dailyRecord.stars })}
+              >
+                {dailyRecord.stars}
+                <Star className="w-3 h-3 fill-amber-300" aria-hidden="true" />
+              </span>
+            )}
+          </button>
           {PUZZLE_MISSIONS.map((m, idx) => {
             const locked = !isUnlocked(`puzzle:${idx}`);
             return (
@@ -641,6 +675,15 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
             </div>
 
             <p className="text-xs text-slate-300 font-mono">{t(evalResult.feedback)}</p>
+            {isDaily && evalResult.status === 'victory' && (
+              <p className="text-xs text-fuchsia-200">
+                {t('Days finished: {total} · In a row: {streak}', {
+                  total: dailyRecord.total,
+                  streak: dailyRecord.streak,
+                })}{' '}
+                {t('A new challenge comes tomorrow.')}
+              </p>
+            )}
           </div>
         </>
       )}

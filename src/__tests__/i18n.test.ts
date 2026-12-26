@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GUIDED_LABS } from '../components/GuidedLabsOverlay';
 import { PUZZLE_MISSIONS } from '../components/PuzzleOverlay';
 import { MONETIZATION_CONFIG } from '../monetization/config';
+import { createDailyChallenge } from '../data/dailyChallenge';
+import { BADGES, RANKS } from '../journey';
 import { REAL_FACTS } from '../data/solarSystem';
 import { BODY_TYPE_NAMES, bodyName, msg, setLanguage, t } from '../i18n';
 import { HI } from '../i18n/hi';
@@ -42,6 +44,11 @@ describe('Hindi', () => {
       ...GUIDED_LABS.flatMap((l) => [l.title, l.shortTitle, l.description]),
       ...[...PUZZLE_MISSIONS, ...GUIDED_LABS].flatMap((x) => x.setup().map((b) => b.name)),
       ...Object.values(BODY_TYPE_NAMES),
+      ...['2026-01-01', '2026-01-02', '2026-01-03', '2026-01-04']
+        .map(createDailyChallenge)
+        .flatMap((c) => [c.title, c.description, c.targetObjective.text, ...c.setup().map((b) => b.name)]),
+      ...BADGES.flatMap((b) => [b.title, b.hint]),
+      ...RANKS.map((r) => r.name),
       ...Object.values(REAL_FACTS).map((f) => f.fact),
       ...['Mercury', 'Venus', 'Uranus', 'Neptune', 'Round', 'Oval', 'Flying away'],
       ...['Gentle', 'Medium', 'Strong', 'Max', 'Speed Up', 'Slow Down', 'Push Outward', 'Pull Inward'],
