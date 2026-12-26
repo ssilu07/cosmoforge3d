@@ -13,6 +13,7 @@ import React, { useRef, useEffect, useState, useCallback, forwardRef, useImperat
 import * as THREE from 'three';
 import { CelestialBodyData, Vector2D } from '../types';
 import { GravityEngine } from '../engine/GravityEngine';
+import { bodyName, useT } from '../i18n';
 import {
   getCoronaTexture,
   getGlowSpriteTexture,
@@ -164,6 +165,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
   showHabitableZone = false,
   showRocheOverlay = false,
 }, ref) => {
+  const t = useT();
   const mountRef = useRef<HTMLDivElement>(null);
   const hudCanvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -380,7 +382,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         ctx.fillStyle = '#00f0ff';
         ctx.fillRect(padX, y + 8, 4, barH - 16);
 
-        ctx.font = `700 ${Math.max(16, Math.round(barH * 0.42))}px "Space Grotesk", sans-serif`;
+        ctx.font = `700 ${Math.max(16, Math.round(barH * 0.42))}px "Space Grotesk", "Noto Sans Devanagari", sans-serif`;
         ctx.fillStyle = '#f8fafc';
         ctx.fillText(text, padX + 16, y + Math.round(barH * 0.64));
         ctx.restore();
@@ -389,7 +391,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       // Optional Snapshot Telemetry Summary Footer
       if (options?.telemetrySummary) {
         ctx.save();
-        ctx.font = '600 13px "JetBrains Mono", monospace';
+        ctx.font = '600 13px "JetBrains Mono", "Noto Sans Devanagari", monospace';
         const metricsW = ctx.measureText(options.telemetrySummary).width + 28;
         ctx.fillStyle = 'rgba(2, 6, 23, 0.78)';
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
@@ -407,7 +409,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       if (options?.showWatermark !== false) {
         ctx.save();
         const badgeText = 'CosmoForge • N-Body Spacetime Lab';
-        ctx.font = '600 13px "JetBrains Mono", monospace';
+        ctx.font = '600 13px "JetBrains Mono", "Noto Sans Devanagari", monospace';
         const tw = ctx.measureText(badgeText).width + 24;
         const bx = width - tw - 22;
         const by = height - 48;
@@ -1657,8 +1659,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           }
 
           // Crisp Floating Pill Label (cached measureText width)
-          const labelText = b.name;
-          ctx.font = isSel ? 'bold 12px Space Grotesk' : '500 11px Space Grotesk';
+          const labelText = bodyName(b.name);
+          ctx.font = isSel ? 'bold 12px "Space Grotesk", "Noto Sans Devanagari", sans-serif' : '500 11px "Space Grotesk", "Noto Sans Devanagari", sans-serif';
           const cacheKey = isSel ? `b:${labelText}` : `n:${labelText}`;
           let textW = labelWidthCache.get(cacheKey);
           if (textW === undefined) {
@@ -2037,7 +2039,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         <div className="absolute bottom-[8.25rem] lg:bottom-auto lg:top-20 left-2 right-16 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/95 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] lg:backdrop-blur-md">
           <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 animate-spin shrink-0" aria-hidden="true" />
           <span className="text-[11px] sm:text-xs font-semibold text-cyan-100 text-center">
-            3D Slingshot Mode: Drag anywhere on the 3D grid to aim &amp; launch!
+            {t('3D Slingshot Mode: Drag anywhere on the 3D grid to aim & launch!')}
           </span>
         </div>
       )}
@@ -2056,9 +2058,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
               const cam = camSphericalRef.current;
               cam.desiredDistance = Math.max(10.0, cam.desiredDistance * 0.72);
             }}
-            aria-label="Zoom In"
+            aria-label={t('Zoom In')}
             className="p-2 rounded-xl bg-slate-900/90 text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
-            title="Zoom In"
+            title={t('Zoom In')}
           >
             <ZoomIn className="w-4 h-4" />
           </button>
@@ -2068,22 +2070,22 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
               const cam = camSphericalRef.current;
               cam.desiredDistance = Math.min(1200.0, cam.desiredDistance * 1.38);
             }}
-            aria-label="Zoom Out"
+            aria-label={t('Zoom Out')}
             className="p-2 rounded-xl bg-slate-900/90 text-cyan-300 hover:bg-slate-800 active:scale-95 transition"
-            title="Zoom Out"
+            title={t('Zoom Out')}
           >
             <ZoomOut className="w-4 h-4" />
           </button>
           <button
             type="button"
             onClick={() => setDragMode((prev) => (prev === 'orbit' ? 'pan' : 'orbit'))}
-            aria-label="Toggle Pan Mode"
+            aria-label={t('Toggle Pan Mode')}
             className={`p-2 rounded-xl active:scale-95 transition ${
               dragMode === 'pan'
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'bg-slate-900/90 text-slate-300 hover:bg-slate-800'
             }`}
-            title={dragMode === 'pan' ? '1-Finger Pan Active (Tap for Orbit)' : 'Switch to 1-Finger Pan'}
+            title={dragMode === 'pan' ? t('1-Finger Pan Active (Tap for Orbit)') : t('Switch to 1-Finger Pan')}
           >
             <Hand className="w-4 h-4" />
           </button>
@@ -2102,12 +2104,12 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           <div
             data-tour="bodies-strip"
             role="region"
-            aria-label="Celestial bodies quick selector"
+            aria-label={t('Celestial bodies quick selector')}
             tabIndex={0}
             className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl overflow-x-auto touch-pan-x no-scrollbar w-full lg:w-auto max-w-full"
           >
             <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-0.5 flex items-center gap-1 shrink-0">
-              <Focus className="w-3 h-3 text-cyan-400" aria-hidden="true" /> Bodies:
+              <Focus className="w-3 h-3 text-cyan-400" aria-hidden="true" /> {t('Bodies:')}
             </span>
             {bodies
               .filter((b) => !b.isDestroyed)
@@ -2143,7 +2145,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                       className="w-2.5 h-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: b.color }}
                     />
-                    <span className="truncate max-w-[80px]">{b.name}</span>
+                    <span className="truncate max-w-[80px]">{bodyName(b.name)}</span>
                   </button>
                 );
               })}
@@ -2156,7 +2158,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           className="flex flex-wrap items-center justify-center gap-1 px-2 sm:px-3 py-1.5 bg-slate-950/95 lg:bg-slate-950/88 lg:backdrop-blur-md border border-slate-800/90 rounded-2xl shadow-2xl text-[11px] sm:text-xs w-full lg:w-auto"
         >
           <span className="hidden sm:flex text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-1 items-center gap-1 shrink-0">
-            <Camera className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> 3D View:
+            <Camera className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" /> {t('3D View:')}
           </span>
 
           <button
@@ -2167,11 +2169,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title="3D Angled Overview of the Solar System"
+            title={t('3D Angled Overview of the Solar System')}
           >
             <Move3d className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">Orbit</span>
-            <span className="hidden sm:inline">3D Orbit</span>
+            <span className="sm:hidden">{t('Orbit')}</span>
+            <span className="hidden sm:inline">{t('3D Orbit')}</span>
           </button>
 
           <button
@@ -2182,11 +2184,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title="Low-angle side profile to see the 3D Spacetime Gravity Funnel"
+            title={t('Low-angle side profile to see the 3D Spacetime Gravity Funnel')}
           >
             <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">Funnel</span>
-            <span className="hidden sm:inline">Gravity Funnel</span>
+            <span className="sm:hidden">{t('Funnel')}</span>
+            <span className="hidden sm:inline">{t('Gravity Funnel')}</span>
           </button>
 
           <button
@@ -2197,11 +2199,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title="Top-Down Tactical Orbit Map"
+            title={t('Top-Down Tactical Orbit Map')}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">Top</span>
-            <span className="hidden sm:inline">Top Map</span>
+            <span className="sm:hidden">{t('Top')}</span>
+            <span className="hidden sm:inline">{t('Top Map')}</span>
           </button>
 
           <button
@@ -2225,11 +2227,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-fuchsia-500 text-white font-bold shadow-md shadow-fuchsia-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title="Lock 3D camera onto selected planet and zoom in close"
+            title={t('Lock 3D camera onto selected planet and zoom in close')}
           >
             <Eye className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{cameraFollow ? 'Following' : 'Follow'}</span>
-            <span className="hidden sm:inline">{cameraFollow ? 'Following Planet' : 'Follow Selected'}</span>
+            <span className="sm:hidden">{cameraFollow ? t('Following') : t('Follow')}</span>
+            <span className="hidden sm:inline">{cameraFollow ? t('Following Planet') : t('Follow Selected')}</span>
           </button>
 
           <div className="hidden sm:block w-[1px] h-4 bg-slate-800 mx-0.5" />
@@ -2242,11 +2244,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                 : 'bg-slate-900 text-slate-400 border border-slate-800'
             }`}
-            title="Toggle exaggerated 3D planet scale for visibility vs 1:1 physics scale"
+            title={t('Toggle exaggerated 3D planet scale for visibility vs 1:1 physics scale')}
           >
             <Maximize2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{heroScale ? 'Hero' : '1:1'}</span>
-            <span className="hidden sm:inline">{heroScale ? 'Scale: 3D Hero' : 'Scale: 1:1 True'}</span>
+            <span className="sm:hidden">{heroScale ? t('Hero') : '1:1'}</span>
+            <span className="hidden sm:inline">{heroScale ? t('Scale: 3D Hero') : t('Scale: 1:1 True')}</span>
           </button>
         </div>
       </div>

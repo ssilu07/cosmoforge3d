@@ -2,6 +2,8 @@
 // CosmoForge Web: Core Types & Interfaces
 // ============================================================================
 
+import type { Message } from './i18n';
+
 export type BodyType =
   | 'asteroid'
   | 'moon'
@@ -79,7 +81,7 @@ export interface PuzzleMission {
     status: 'in_progress' | 'victory' | 'defeat';
     stars: number;
     progress: number;
-    feedback: string;
+    feedback: Message;
   };
 }
 

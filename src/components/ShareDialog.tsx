@@ -7,6 +7,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Download, Share2, Sparkles, X } from 'lucide-react';
 import { isNativeAndroid } from '../monetization/nativePlugins';
+import { useT } from '../i18n';
 import { canShare, dataUrlToBlob, shareUniverse } from '../native/media';
 
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.royals.cosmoforge';
@@ -54,6 +55,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
   systemStats,
   onDownloadSnapshot,
 }) => {
+  const t = useT();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const urlInputId = useId();
@@ -133,7 +135,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
 
   const announceCopy = (ok: boolean) => {
     if (timerRef.current) window.clearTimeout(timerRef.current);
-    let msg = ok ? 'Copied' : 'Copy failed';
+    let msg = ok ? t('Copied') : t('Copy failed');
     if (msg === lastAnnouncedRef.current) {
       msg += '\u00A0';
     }
@@ -160,12 +162,15 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
   };
 
   const handleNativeShare = async () => {
-    const intro = `Explore this live N-body spacetime simulation (${systemStats.bodyCount} bodies, ${systemStats.totalMass}) in CosmoForge!`;
+    const intro = t(
+      'Explore this live N-body spacetime simulation ({count} bodies, {mass}) in CosmoForge!',
+      { count: systemStats.bodyCount, mass: systemStats.totalMass }
+    );
     const text = shareUrl
       ? isNativeAndroid()
         ? `${intro}\n${shareUrl}`
         : intro
-      : `${intro}\n\nGet the app: ${PLAY_STORE_URL}\nThen tap Share and paste this message to open my universe:\n${shareCode}`;
+      : `${intro}\n\n${t('Get the app:')} ${PLAY_STORE_URL}\n${t('Then tap Share and paste this message to open my universe:')}\n${shareCode}`;
     try {
       await shareUniverse({
         title: `CosmoForge — ${systemStats.title}`,
@@ -199,10 +204,12 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
             </div>
             <div>
               <h1 id={titleId} className="text-base font-bold text-slate-100 leading-tight">
-                Share Universe &amp; Cosmic Snapshot
+                {t('Share Universe & Cosmic Snapshot')}
               </h1>
               <p className="text-[11px] text-slate-400 font-mono">
-                Anyone with this {shareUrl ? 'link' : 'code'} opens the exact orbital state
+                {shareUrl
+                  ? t('Anyone with this link opens the exact orbital state')
+                  : t('Anyone with this code opens the exact orbital state')}
               </p>
             </div>
           </div>
@@ -210,7 +217,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
           <button
             type="button"
             onClick={() => dialogRef.current?.close()}
-            aria-label="Close Share Dialog"
+            aria-label={t('Close Share Dialog')}
             className="min-w-[28px] min-h-[28px] p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
           >
             <X className="w-4 h-4" />
@@ -222,12 +229,12 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
           {snapshotDataUrl ? (
             <img
               src={snapshotDataUrl}
-              alt="CosmoForge 3D Simulation Snapshot Card"
+              alt={t('CosmoForge 3D Simulation Snapshot Card')}
               className="w-full max-h-[250px] object-cover bg-[#02040a]"
             />
           ) : (
             <div className="h-44 flex items-center justify-center text-xs text-slate-500 font-mono">
-              Generating 3D Cosmic Snapshot...
+              {t('Generating 3D Cosmic Snapshot...')}
             </div>
           )}
 
@@ -235,7 +242,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
           <div className="px-3 sm:px-3.5 py-2.5 bg-slate-950/90 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-slate-300 min-w-0">
               <span className="text-cyan-300 font-bold">{systemStats.title}</span>
-              <span>• {systemStats.bodyCount} Bodies</span>
+              <span>• {t('{count} Bodies', { count: systemStats.bodyCount })}</span>
               <span>• {systemStats.totalMass}</span>
             </div>
             <button
@@ -244,7 +251,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
               className="shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold transition"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Save PNG</span>
+              <span>{t('Save PNG')}</span>
             </button>
           </div>
         </div>
@@ -252,7 +259,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
         {/* Shareable URL Field + Copy Button */}
         <div className="space-y-1.5">
           <label htmlFor={urlInputId} className="block text-[11px] font-mono uppercase tracking-wider text-slate-400">
-            {shareUrl ? 'Interactive Simulation Link' : 'Universe Code'}
+            {shareUrl ? t('Interactive Simulation Link') : t('Universe Code')}
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -282,7 +289,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 ) : (
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span>{copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Failed' : shareUrl ? 'Copy Link' : 'Copy Code'}</span>
+                <span>{copyStatus === 'copied' ? t('Copied') : copyStatus === 'failed' ? t('Failed') : shareUrl ? t('Copy Link') : t('Copy Code')}</span>
               </button>
               <span role="status" className="sr-only">
                 {liveMessage}
@@ -294,7 +301,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
         {/* Open a universe someone else shared */}
         <form onSubmit={handleOpenPasted} className="space-y-1.5">
           <label htmlFor={openInputId} className="block text-[11px] font-mono uppercase tracking-wider text-slate-400">
-            Open a Shared Universe
+            {t('Open a Shared Universe')}
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -305,7 +312,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 setPastedText(e.target.value);
                 setOpenFailed(false);
               }}
-              placeholder="Paste a link, code or message"
+              placeholder={t('Paste a link, code or message')}
               autoComplete="off"
               aria-invalid={openFailed}
               className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700/80 text-xs text-cyan-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
@@ -315,12 +322,12 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
               disabled={!pastedText.trim()}
               className="shrink-0 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-cyan-200 transition disabled:opacity-50"
             >
-              Open
+              {t('Open')}
             </button>
           </div>
           {openFailed && (
             <p role="alert" className="text-[11px] text-rose-300">
-              That does not contain a valid universe. Copy the whole message and try again.
+              {t('That does not contain a valid universe. Copy the whole message and try again.')}
             </p>
           )}
         </form>
@@ -334,11 +341,11 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-slate-200 transition"
             >
               <Share2 className="w-3.5 h-3.5 text-cyan-400" />
-              <span>Share via Device</span>
+              <span>{t('Share via Device')}</span>
             </button>
           ) : (
             <span className="text-[11px] text-slate-500 font-mono">
-              Tip: Press Esc or click outside to close
+              {t('Tip: Press Esc or click outside to close')}
             </span>
           )}
 
@@ -348,7 +355,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
             onClick={() => dialogRef.current?.close()}
             className="px-4 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-200 transition"
           >
-            Done
+            {t('Done')}
           </button>
         </div>
       </div>

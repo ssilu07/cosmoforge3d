@@ -28,6 +28,8 @@ import {
   ChevronRight,
 } from 'lucide-react';
 
+import { BODY_TYPE_NAMES, bodyName, useT } from '../i18n';
+
 interface TelemetryInspectorProps {
   selectedBody: CelestialBodyData | null;
   dominantAttractor: CelestialBodyData | null;
@@ -53,6 +55,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
   onSpawnMoon,
   onTriggerSupernova,
 }) => {
+  const t = useT();
   const [dvStep, setDvStep] = useState<number>(0.5);
 
   if (!selectedBody) return null;
@@ -90,19 +93,19 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
           />
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-100 leading-tight truncate">
-              {selectedBody.name}
+              {bodyName(selectedBody.name)}
             </h3>
             <span className="text-[10px] text-cyan-400 font-mono uppercase tracking-wider">
-              {selectedBody.type.replace('_', ' ')}
+              {selectedBody.type === 'star' ? t('Star') : t(BODY_TYPE_NAMES[selectedBody.type])}
             </span>
           </div>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Close Telemetry Inspector"
+          aria-label={t('Close Telemetry Inspector')}
           className="min-w-[36px] min-h-[36px] flex items-center justify-center text-slate-400 hover:text-white p-1.5 rounded-lg hover:bg-slate-800 transition shrink-0"
-          title="Close Inspector"
+          title={t('Close Inspector')}
         >
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -112,7 +115,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
       <div className="grid grid-cols-2 gap-1.5 text-xs">
         <div className="bg-slate-900/70 p-2 rounded-xl border border-slate-800/60">
           <div className="flex items-center gap-1 text-slate-400 text-[10px] font-mono">
-            <Weight className="w-3 h-3 text-amber-400" /> Mass
+            <Weight className="w-3 h-3 text-amber-400" /> {t('Mass')}
           </div>
           <div className="text-slate-100 font-bold font-mono mt-0.5">
             {selectedBody.mass.toLocaleString(undefined, { maximumFractionDigits: 3 })} M⊕
@@ -121,7 +124,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
 
         <div className="bg-slate-900/70 p-2 rounded-xl border border-slate-800/60">
           <div className="flex items-center gap-1 text-slate-400 text-[10px] font-mono">
-            <Radius className="w-3 h-3 text-cyan-400" /> Radius
+            <Radius className="w-3 h-3 text-cyan-400" /> {t('Radius')}
           </div>
           <div className="text-slate-100 font-bold font-mono mt-0.5">
             {selectedBody.radius.toFixed(2)} R⊕
@@ -130,7 +133,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
 
         <div className="bg-slate-900/70 p-2 rounded-xl border border-slate-800/60">
           <div className="flex items-center gap-1 text-slate-400 text-[10px] font-mono">
-            <Gauge className="w-3 h-3 text-emerald-400" /> Speed
+            <Gauge className="w-3 h-3 text-emerald-400" /> {t('Speed')}
           </div>
           <div className="text-slate-100 font-bold font-mono mt-0.5">
             {speed.toFixed(2)} km/s
@@ -139,7 +142,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
 
         <div className="bg-slate-900/70 p-2 rounded-xl border border-slate-800/60">
           <div className="flex items-center gap-1 text-slate-400 text-[10px] font-mono">
-            <Flame className="w-3 h-3 text-rose-400" /> Temp
+            <Flame className="w-3 h-3 text-rose-400" /> {t('Temp')}
           </div>
           <div className="text-slate-100 font-bold font-mono mt-0.5">
             {selectedBody.temperature.toFixed(0)} K{' '}
@@ -157,7 +160,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
           <div className="bg-slate-900/70 p-2.5 rounded-xl border border-slate-800/70 space-y-1.5">
             <div className="flex items-center justify-between text-[10px] font-mono">
               <span className="text-slate-300 flex items-center gap-1 font-bold uppercase tracking-wider">
-                <Sprout className="w-3.5 h-3.5 text-emerald-400" /> Habitability
+                <Sprout className="w-3.5 h-3.5 text-emerald-400" /> {t('Habitability')}
               </span>
               <span
                 className={`px-1.5 py-0.5 rounded font-bold ${
@@ -170,7 +173,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
                     : 'bg-amber-950 text-amber-300 border border-amber-700/60'
                 }`}
               >
-                {habitability.status} ({habitability.score}%)
+                {t(habitability.status)} ({habitability.score}%)
               </span>
             </div>
 
@@ -188,10 +191,10 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
             </div>
 
             <div className="flex items-center justify-between text-[10px] font-mono text-slate-400">
-              <span>{habitability.label}</span>
+              <span>{t(habitability.label)}</span>
               {habitability.hzInner !== null && habitability.hzOuter !== null && (
                 <span>
-                  HZ: {habitability.hzInner.toFixed(0)}–{habitability.hzOuter.toFixed(0)} AU
+                  {t('HZ')}: {habitability.hzInner.toFixed(0)}–{habitability.hzOuter.toFixed(0)} AU
                 </span>
               )}
             </div>
@@ -203,7 +206,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
         <div className="pt-2 border-t border-slate-800/80 space-y-1">
           <div className="flex items-center justify-between text-[11px] font-mono">
             <span className="text-slate-400 flex items-center gap-1">
-              <Orbit className="w-3 h-3 text-purple-400" /> Orbit Type:
+              <Orbit className="w-3 h-3 text-purple-400" /> {t('Orbit Type:')}
             </span>
             <span
               className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
@@ -214,28 +217,28 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
                   : 'bg-amber-950 text-amber-400 border border-amber-800'
               }`}
             >
-              {conic.type}
+              {t(conic.type)}
             </span>
           </div>
 
           <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-slate-400">Eccentricity (e):</span>
+            <span className="text-slate-400">{t('Eccentricity (e):')}</span>
             <span className="text-slate-200 font-bold">{conic.eccentricity.toFixed(4)}</span>
           </div>
 
           <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-slate-400">Semi-Major Axis (a):</span>
+            <span className="text-slate-400">{t('Semi-Major Axis (a):')}</span>
             <span className="text-slate-200 font-bold">
               {Number.isFinite(conic.semiMajorAxis)
                 ? `${conic.semiMajorAxis.toFixed(1)} AU`
-                : '∞ (Escape)'}
+                : t('∞ (Escape)')}
             </span>
           </div>
 
           <div className="flex items-center justify-between text-[11px] font-mono">
-            <span className="text-slate-400">Orbital Period (T):</span>
+            <span className="text-slate-400">{t('Orbital Period (T):')}</span>
             <span className="text-slate-200 font-bold">
-              {Number.isFinite(conic.orbitalPeriod) ? `${conic.orbitalPeriod.toFixed(1)} d` : 'Unbound'}
+              {Number.isFinite(conic.orbitalPeriod) ? `${conic.orbitalPeriod.toFixed(1)} ${t('d')}` : t('Unbound')}
             </span>
           </div>
         </div>
@@ -246,7 +249,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
         <details className="cosmoforge-accordion bg-slate-900/50 rounded-xl border border-slate-800/70 px-2.5 py-1.5 text-[10px] font-mono">
           <summary className="flex items-center justify-between text-cyan-300 font-semibold select-none">
             <span className="flex items-center gap-1">
-              <ChevronRight className="w-3 h-3" /> Live Physics Equations
+              <ChevronRight className="w-3 h-3" /> {t('Live Physics Equations')}
             </span>
             <span className="text-slate-400">r={relDist.toFixed(1)}</span>
           </summary>
@@ -260,7 +263,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
               <span className="text-amber-300 font-bold">{vEsc.toFixed(2)} km/s</span>
             </div>
             <div className="flex justify-between">
-              <span className="text-slate-400">Ratio v / v_esc:</span>
+              <span className="text-slate-400">{t('Ratio v / v_esc:')}</span>
               <span className="text-cyan-300 font-bold">{(speed / vEsc).toFixed(3)}</span>
             </div>
           </div>
@@ -271,11 +274,11 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
       <div className="pt-2 border-t border-slate-800/80 space-y-2">
         <div className="flex items-center justify-between text-[10px] font-mono uppercase tracking-wider text-slate-400">
           <span className="flex items-center gap-1">
-            <Zap className="w-3 h-3 text-cyan-400" /> Δv Vector Thrusters
+            <Zap className="w-3 h-3 text-cyan-400" /> {t('Δv Vector Thrusters')}
           </span>
           {selectedBody.deltaVUsed ? (
             <span className="text-cyan-300 font-bold">
-              Used: {selectedBody.deltaVUsed.toFixed(2)}
+              {t('Used:')} {selectedBody.deltaVUsed.toFixed(2)}
             </span>
           ) : null}
         </div>
@@ -306,33 +309,33 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
                 type="button"
                 onClick={() => onDeltaVBurn(selectedBody.id, 'prograde', dvStep)}
                 className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-emerald-950/50 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-800/60 transition active:scale-95"
-                title={`Add +${dvStep} km/s along orbital direction`}
+                title={t('Add +{dv} km/s along orbital direction', { dv: dvStep })}
               >
-                <ArrowUpRight className="w-3.5 h-3.5" /> Prograde
+                <ArrowUpRight className="w-3.5 h-3.5" /> {t('Prograde')}
               </button>
               <button
                 type="button"
                 onClick={() => onDeltaVBurn(selectedBody.id, 'retrograde', dvStep)}
                 className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-amber-950/50 hover:bg-amber-900/60 text-amber-300 border border-amber-800/60 transition active:scale-95"
-                title={`Burn -${dvStep} km/s opposite orbital direction`}
+                title={t('Burn -{dv} km/s opposite orbital direction', { dv: dvStep })}
               >
-                <ArrowDownLeft className="w-3.5 h-3.5" /> Retrograde
+                <ArrowDownLeft className="w-3.5 h-3.5" /> {t('Retrograde')}
               </button>
               <button
                 type="button"
                 onClick={() => onDeltaVBurn(selectedBody.id, 'radial_out', dvStep)}
                 className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-sky-950/50 hover:bg-sky-900/60 text-sky-300 border border-sky-800/60 transition active:scale-95"
-                title={`Thrust +${dvStep} km/s outward from attractor`}
+                title={t('Thrust +{dv} km/s outward from attractor', { dv: dvStep })}
               >
-                <ArrowUp className="w-3.5 h-3.5" /> Radial Out
+                <ArrowUp className="w-3.5 h-3.5" /> {t('Radial Out')}
               </button>
               <button
                 type="button"
                 onClick={() => onDeltaVBurn(selectedBody.id, 'radial_in', dvStep)}
                 className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-violet-950/50 hover:bg-violet-900/60 text-violet-300 border border-violet-800/60 transition active:scale-95"
-                title={`Thrust -${dvStep} km/s inward toward attractor`}
+                title={t('Thrust -{dv} km/s inward toward attractor', { dv: dvStep })}
               >
-                <ArrowDown className="w-3.5 h-3.5" /> Radial In
+                <ArrowDown className="w-3.5 h-3.5" /> {t('Radial In')}
               </button>
             </div>
           </>
@@ -344,9 +347,9 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
               type="button"
               onClick={() => onCircularize(selectedBody.id)}
               className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-cyan-950/60 hover:bg-cyan-900/70 text-cyan-200 border border-cyan-700/60 transition active:scale-95"
-              title="Execute exact tangential Δv burn to circularize orbit (e → 0)"
+              title={t('Execute exact tangential Δv burn to circularize orbit (e → 0)')}
             >
-              <Target className="w-3.5 h-3.5" /> Circularize
+              <Target className="w-3.5 h-3.5" /> {t('Circularize')}
             </button>
           )}
 
@@ -358,9 +361,9 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
                 type="button"
                 onClick={() => onSpawnMoon(selectedBody)}
                 className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-indigo-950/50 hover:bg-indigo-900/60 text-indigo-300 border border-indigo-800/60 transition active:scale-95"
-                title="Place an icy moon in orbit around this body"
+                title={t('Place an icy moon in orbit around this body')}
               >
-                <Moon className="w-3.5 h-3.5" /> Add Moon
+                <Moon className="w-3.5 h-3.5" /> {t('Add Moon')}
               </button>
             )}
 
@@ -369,9 +372,9 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
               type="button"
               onClick={() => onTriggerSupernova(selectedBody)}
               className="flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-800/60 transition active:scale-95"
-              title="Detonate cataclysmic supernova / shatter event"
+              title={t('Detonate cataclysmic supernova / shatter event')}
             >
-              <Sparkles className="w-3.5 h-3.5" /> Supernova
+              <Sparkles className="w-3.5 h-3.5" /> {t('Supernova')}
             </button>
           )}
         </div>

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { MONETIZATION_CONFIG } from '../monetization/config';
+import { useT } from '../i18n';
 import { useMonetization } from '../monetization/MonetizationContext';
 
 const PRO_BENEFITS = [
@@ -26,6 +27,7 @@ const PRO_BENEFITS = [
 ];
 
 export const PaywallModal: React.FC = () => {
+  const t = useT();
   const {
     paywallRequest,
     closePaywall,
@@ -56,7 +58,7 @@ export const PaywallModal: React.FC = () => {
   const monthlyCfg = MONETIZATION_CONFIG.products.proMonthly;
   const proPrice = productDetails[proCfg.id]?.formattedPrice || proCfg.fallbackPrice;
   const monthlyPrice = productDetails[monthlyCfg.id]?.formattedPrice
-    ? `${productDetails[monthlyCfg.id].formattedPrice}/mo`
+    ? `${productDetails[monthlyCfg.id].formattedPrice}${t('/mo')}`
     : monthlyCfg.fallbackPrice;
 
   const canWatchRewarded = Boolean(paywallRequest.featureKey);
@@ -82,7 +84,7 @@ export const PaywallModal: React.FC = () => {
           type="button"
           onClick={closePaywall}
           disabled={isBusy}
-          aria-label="Close Upgrade Dialog"
+          aria-label={t('Close Upgrade Dialog')}
           className="absolute top-3.5 right-3.5 min-w-[34px] min-h-[34px] flex items-center justify-center rounded-xl bg-slate-900/90 border border-slate-800 text-slate-400 hover:text-white hover:bg-slate-800 transition disabled:opacity-50"
         >
           <X className="w-4 h-4" />
@@ -108,8 +110,10 @@ export const PaywallModal: React.FC = () => {
           </div>
           <p className="text-xs text-slate-300 mt-1 max-w-xs">
             {paywallRequest.featureLabel
-              ? `Unlock ${paywallRequest.featureLabel} and the full universe simulation.`
-              : 'Go ad-free and unlock every simulation, mission, and cosmic tool.'}
+              ? t('Unlock {feature} and the full universe simulation.', {
+                  feature: t(paywallRequest.featureLabel),
+                })
+              : t('Go ad-free and unlock every simulation, mission, and cosmic tool.')}
           </p>
         </div>
 
@@ -128,7 +132,7 @@ export const PaywallModal: React.FC = () => {
             ) : (
               <PlayCircle className="w-4 h-4 text-cyan-300" />
             )}
-            <span>Watch 1 Ad to Unlock Free (24h)</span>
+            <span>{t('Watch 1 Ad to Unlock Free (24h)')}</span>
           </button>
         )}
 
@@ -139,7 +143,7 @@ export const PaywallModal: React.FC = () => {
               <span className="mt-0.5 w-4 h-4 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
                 <Check className="w-3 h-3" />
               </span>
-              <span>{benefit}</span>
+              <span>{t(benefit)}</span>
             </div>
           ))}
         </div>
@@ -147,7 +151,7 @@ export const PaywallModal: React.FC = () => {
         {/* Status Message */}
         {statusMessage && (
           <div className="mb-3 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-400/40 text-cyan-200 text-xs text-center">
-            {statusMessage}
+            {t(statusMessage)}
           </div>
         )}
 
@@ -163,15 +167,15 @@ export const PaywallModal: React.FC = () => {
             <div className="text-left">
               <div className="flex items-center gap-1.5 text-sm font-extrabold">
                 <Sparkles className="w-4 h-4" />
-                <span>{isPro ? 'CosmoForge Pro Owned' : proCfg.title}</span>
+                <span>{isPro ? t('CosmoForge Pro Owned') : t(proCfg.title)}</span>
               </div>
               <div className="text-[11px] font-medium text-slate-900/80">
-                {proCfg.subtitle}
+                {t(proCfg.subtitle)}
               </div>
             </div>
             <div className="text-right shrink-0 ml-2">
               <span className="block text-[9px] font-mono uppercase font-extrabold bg-slate-950/15 px-1.5 py-0.5 rounded-full mb-0.5">
-                {proCfg.badge}
+                {t(proCfg.badge)}
               </span>
               <span className="text-base font-black font-mono">
                 {isPro ? '✓' : proPrice}
@@ -190,13 +194,13 @@ export const PaywallModal: React.FC = () => {
               <div className="text-left">
                 <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold">
                   <ShieldCheck className="w-4 h-4 text-cyan-400" />
-                  <span>{monthlyCfg.title}</span>
+                  <span>{t(monthlyCfg.title)}</span>
                 </div>
-                <div className="text-[11px] text-slate-400">{monthlyCfg.subtitle}</div>
+                <div className="text-[11px] text-slate-400">{t(monthlyCfg.subtitle)}</div>
               </div>
               <div className="text-right shrink-0 ml-2">
                 <span className="block text-[9px] font-mono uppercase font-bold text-cyan-300/90 mb-0.5">
-                  {monthlyCfg.badge}
+                  {t(monthlyCfg.badge)}
                 </span>
                 <span className="text-sm font-bold font-mono text-cyan-300">
                   {monthlyPrice}
@@ -215,10 +219,10 @@ export const PaywallModal: React.FC = () => {
             className="flex items-center gap-1 text-slate-300 hover:text-cyan-300 transition disabled:opacity-50"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Restore Purchases</span>
+            <span>{t('Restore Purchases')}</span>
           </button>
           <span className="text-[10px] font-mono text-slate-500">
-            Lifetime or cancel monthly anytime
+            {t('Lifetime or cancel monthly anytime')}
           </span>
         </div>
         {adPrivacyOptionsRequired && !isPro && (
@@ -228,7 +232,7 @@ export const PaywallModal: React.FC = () => {
             onClick={() => void openAdPrivacyOptions()}
             className="mt-1 text-[11px] text-slate-400 underline hover:text-cyan-300 transition disabled:opacity-50"
           >
-            Ad privacy choices
+            {t('Ad privacy choices')}
           </button>
         )}
       </div>

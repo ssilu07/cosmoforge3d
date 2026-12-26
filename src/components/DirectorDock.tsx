@@ -18,6 +18,8 @@ import {
   Video,
 } from 'lucide-react';
 
+import { useT } from '../i18n';
+
 interface DirectorDockProps {
   isRecording: boolean;
   recordingSeconds: number;
@@ -55,6 +57,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
   onToggleRecording,
   onExitDirector,
 }) => {
+  const t = useT();
   const [showCaptionEditor, setShowCaptionEditor] = useState(false);
   const captionInputId = useId();
 
@@ -83,13 +86,13 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
               htmlFor={captionInputId}
               className="text-[10px] font-mono uppercase tracking-wider text-cyan-300 flex items-center justify-between"
             >
-              <span>Cinematic Lower-Third Caption</span>
+              <span>{t('Cinematic Lower-Third Caption')}</span>
               <button
                 type="button"
                 onClick={() => onCaptionChange('')}
                 className="text-slate-400 hover:text-slate-200 underline"
               >
-                Clear
+                {t('Clear')}
               </button>
             </label>
             <input
@@ -99,7 +102,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
               value={caption}
               maxLength={100}
               onChange={(e) => onCaptionChange(e.target.value)}
-              placeholder="e.g. Chandrayaan-3 • Translunar Injection"
+              placeholder={t('e.g. Chandrayaan-3 • Translunar Injection')}
               className="w-full px-2.5 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
             />
           </div>
@@ -108,14 +111,14 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
         <div className="flex flex-wrap items-center justify-center sm:justify-end gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-2 rounded-2xl bg-slate-950/95 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-800/90 shadow-2xl text-xs max-w-full">
           <span className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-fuchsia-300 pr-1.5 border-r border-slate-800 shrink-0">
             <Film className="w-3.5 h-3.5 text-fuchsia-400" aria-hidden="true" />
-            <span>Director</span>
+            <span>{t('Director')}</span>
           </span>
 
           <button
             type="button"
             onClick={onTogglePause}
             className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
-            title={isPaused ? 'Resume (Space)' : 'Pause (Space)'}
+            title={isPaused ? t('Resume (Space)') : t('Pause (Space)')}
           >
             {isPaused ? <Play className="w-4 h-4 text-emerald-400" /> : <Pause className="w-4 h-4" />}
           </button>
@@ -128,10 +131,10 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
                 ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title="Smooth Cinematic Auto-Orbit"
+            title={t('Smooth Cinematic Auto-Orbit')}
           >
             <Orbit className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Auto-Orbit</span>
+            <span className="hidden sm:inline">{t('Auto-Orbit')}</span>
           </button>
 
           <button
@@ -142,10 +145,10 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
                 ? 'bg-slate-800 text-slate-200'
                 : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
             }`}
-            title="Show or Hide Floating Planet Labels"
+            title={t('Show or Hide Floating Planet Labels')}
           >
             {hideHudLabels ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-            <span className="hidden sm:inline">{hideHudLabels ? 'Labels Off' : 'Labels On'}</span>
+            <span className="hidden sm:inline">{hideHudLabels ? t('Labels Off') : t('Labels On')}</span>
           </button>
 
           <button
@@ -156,7 +159,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
                 ? 'bg-cyan-500/20 text-cyan-300'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title="Edit Lower-Third Title"
+            title={t('Edit Lower-Third Title')}
           >
             <Captions className="w-4 h-4" />
           </button>
@@ -167,10 +170,10 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
             type="button"
             onClick={onSnapPng}
             className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-cyan-300 font-semibold flex items-center gap-1 transition"
-            title="Capture High-Res PNG Frame"
+            title={t('Capture High-Res PNG Frame')}
           >
             <Camera className="w-3.5 h-3.5" />
-            <span>Snap</span>
+            <span>{t('Snap')}</span>
           </button>
 
           <button
@@ -181,7 +184,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
                 ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-lg shadow-rose-600/40 animate-pulse'
                 : 'bg-gradient-to-r from-fuchsia-600 to-violet-600 hover:from-fuchsia-500 hover:to-violet-500 text-white'
             }`}
-            title={isRecording ? 'Stop & Download WebM Video' : 'Record WebM Video Clip'}
+            title={isRecording ? t('Stop & Download WebM Video') : t('Record WebM Video Clip')}
           >
             {isRecording ? (
               <>
@@ -191,7 +194,7 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
             ) : (
               <>
                 <Video className="w-3.5 h-3.5" />
-                <span>Rec</span>
+                <span>{t('Rec')}</span>
               </>
             )}
           </button>
@@ -200,10 +203,10 @@ export const DirectorDock: React.FC<DirectorDockProps> = ({
             type="button"
             onClick={onExitDirector}
             className="px-2 py-1 rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 flex items-center gap-1 transition"
-            title="Exit Director Mode (Shortcut: H)"
+            title={t('Exit Director Mode (Shortcut: H)')}
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span className="hidden md:inline font-mono text-[10px]">Exit (H)</span>
+            <span className="hidden md:inline font-mono text-[10px]">{t('Exit (H)')}</span>
           </button>
         </div>
       </div>

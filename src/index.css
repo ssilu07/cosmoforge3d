@@ -34,6 +34,19 @@ html, body, #root {
   }
 }
 
+/* Letter spacing breaks the headline that joins Hindi letters, and tight lines clip vowel signs */
+html[lang='hi'] :is(.tracking-wider, .tracking-tight) {
+  letter-spacing: normal;
+}
+/* Monospace spacing leaves gaps between Hindi words; digits still line up */
+html[lang='hi'] .font-mono {
+  font-family: 'Space Grotesk', 'Noto Sans Devanagari', sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+html[lang='hi'] :is(.leading-none, .leading-tight) {
+  line-height: 1.5;
+}
+
 /* Hide horizontal scrollbar inside touch-scrollable pill strips */
 .no-scrollbar {
   scrollbar-width: none;

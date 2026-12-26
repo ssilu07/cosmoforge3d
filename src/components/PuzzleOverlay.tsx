@@ -10,6 +10,7 @@ import confetti from 'canvas-confetti';
 import { useMonetization } from '../monetization/MonetizationContext';
 import { nearestLagrangePoint } from '../engine/lagrange';
 import { PuzzleStars } from '../progress';
+import { Message, msg, useT } from '../i18n';
 
 interface PuzzleOverlayProps {
   onLoadMissionBodies: (bodies: CelestialBodyData[]) => void;
@@ -19,7 +20,7 @@ interface PuzzleOverlayProps {
     status: 'in_progress' | 'victory' | 'defeat';
     stars: number;
     progress: number;
-    feedback: string;
+    feedback: Message;
   };
   onResetMission: () => void;
   /** Best saved result per puzzle id */
@@ -77,7 +78,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'in_progress',
           stars: 0,
           progress: 0,
-          feedback: 'Use Slingshot mode to launch a probe into Earth orbit.',
+          feedback: msg('Use Slingshot mode to launch a probe into Earth orbit.'),
         };
       }
       const earth = bodies[0];
@@ -88,7 +89,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'defeat',
           stars: 0,
           progress: 0,
-          feedback: 'Probe was destroyed by collision!',
+          feedback: msg('Probe was destroyed by collision!'),
         };
       }
 
@@ -102,7 +103,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'defeat',
           stars: 0,
           progress: 0,
-          feedback: 'Probe impacted Earth surface!',
+          feedback: msg('Probe impacted Earth surface!'),
         };
       }
       if (dist > 160) {
@@ -110,7 +111,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'defeat',
           stars: 0,
           progress: 0,
-          feedback: 'Probe escaped Earth gravitational well!',
+          feedback: msg('Probe escaped Earth gravitational well!'),
         };
       }
 
@@ -128,7 +129,9 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'in_progress',
           stars: 0,
           progress: 0,
-          feedback: energy >= 0 ? 'Too fast! Probe is escaping Earth.' : 'Orbit too low: probe will hit Earth.',
+          feedback: energy >= 0
+            ? msg('Too fast! Probe is escaping Earth.')
+            : msg('Orbit too low: probe will hit Earth.'),
         };
       }
 
@@ -141,7 +144,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'victory',
           stars,
           progress: 1.0,
-          feedback: `Orbit Stable! Eccentricity: ${ecc.toFixed(3)}. You achieved ${stars} stars!`,
+          feedback: msg('Orbit Stable! Eccentricity: {ecc}. You achieved {stars} stars!', { ecc: ecc.toFixed(3), stars }),
         };
       }
 
@@ -149,7 +152,10 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         status: 'in_progress',
         stars: 0,
         progress,
-        feedback: `Holding orbit... Eccentricity: ${ecc.toFixed(3)}. Progress: ${(progress * 100).toFixed(0)}%`,
+        feedback: msg('Holding orbit... Eccentricity: {ecc}. Progress: {percent}%', {
+          ecc: ecc.toFixed(3),
+          percent: (progress * 100).toFixed(0),
+        }),
       };
     },
   },
@@ -212,7 +218,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'in_progress',
           stars: 0,
           progress: 0,
-          feedback: 'Deploy space telescope probe near the L1, L4 or L5 sweet spot.',
+          feedback: msg('Deploy space telescope probe near the L1, L4 or L5 sweet spot.'),
         };
       }
       const earth = bodies[0];
@@ -220,7 +226,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
       const tele = bodies[2];
 
       if (tele.isDestroyed) {
-        return { status: 'defeat', stars: 0, progress: 0, feedback: 'Telescope collided with celestial body!' };
+        return { status: 'defeat', stars: 0, progress: 0, feedback: msg('Telescope collided with celestial body!') };
       }
 
       const { point, distance } = nearestLagrangePoint(earth, moon, tele);
@@ -228,12 +234,12 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         const reqTime = 6.0;
         const progress = Math.min(1.0, elapsed / reqTime);
         if (elapsed >= reqTime) {
-          return { status: 'victory', stars: 3, progress: 1.0, feedback: 'Lagrange Station-Keeping Successful!' };
+          return { status: 'victory', stars: 3, progress: 1.0, feedback: msg('Lagrange Station-Keeping Successful!') };
         }
-        return { status: 'in_progress', stars: 0, progress, feedback: `Holding ${point} point... ${(progress * 100).toFixed(0)}%` };
+        return { status: 'in_progress', stars: 0, progress, feedback: msg('Holding {point} point... {percent}%', { point, percent: (progress * 100).toFixed(0) }) };
       }
 
-      return { status: 'in_progress', stars: 0, progress: 0, feedback: `Distance to ${point} point: ${distance.toFixed(1)} units.` };
+      return { status: 'in_progress', stars: 0, progress: 0, feedback: msg('Distance to {point} point: {distance} units.', { point, distance: distance.toFixed(1) }) };
     },
   },
   {
@@ -279,24 +285,24 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
       const earth = bodies[0];
       const ast = bodies[1];
       if (!ast || ast.isDestroyed) {
-        return { status: 'defeat', stars: 0, progress: 0, feedback: 'Extinction Impact Occurred on Earth!' };
+        return { status: 'defeat', stars: 0, progress: 0, feedback: msg('Extinction Impact Occurred on Earth!') };
       }
 
       const dist = Math.sqrt((ast.position.x - earth.position.x) ** 2 + (ast.position.y - earth.position.y) ** 2);
       if (dist <= earth.radius + ast.radius) {
         ast.isDestroyed = true;
-        return { status: 'defeat', stars: 0, progress: 0, feedback: 'Cataclysmic asteroid impact!' };
+        return { status: 'defeat', stars: 0, progress: 0, feedback: msg('Cataclysmic asteroid impact!') };
       }
 
       if (ast.position.x < -20.0) {
         if (dist >= 30.0) {
-          return { status: 'victory', stars: 3, progress: 1.0, feedback: `Earth Saved! Deflected to ${dist.toFixed(1)} AU!` };
+          return { status: 'victory', stars: 3, progress: 1.0, feedback: msg('Earth Saved! Deflected to {distance} AU!', { distance: dist.toFixed(1) }) };
         } else {
-          return { status: 'victory', stars: 1, progress: 1.0, feedback: `Close shave! Flyby distance: ${dist.toFixed(1)} AU.` };
+          return { status: 'victory', stars: 1, progress: 1.0, feedback: msg('Close shave! Flyby distance: {distance} AU.', { distance: dist.toFixed(1) }) };
         }
       }
 
-      return { status: 'in_progress', stars: 0, progress: Math.min(1.0, elapsed / 8.0), feedback: `Asteroid inbound! Dist: ${dist.toFixed(1)} units.` };
+      return { status: 'in_progress', stars: 0, progress: Math.min(1.0, elapsed / 8.0), feedback: msg('Asteroid inbound! Dist: {distance} units.', { distance: dist.toFixed(1) }) };
     },
   },
   {
@@ -364,29 +370,29 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
     },
     evaluate: (bodies, elapsed) => {
       if (bodies.length < 3) {
-        return { status: 'in_progress', stars: 0, progress: 0, feedback: 'Launch inhabited planet into circumbinary orbit.' };
+        return { status: 'in_progress', stars: 0, progress: 0, feedback: msg('Launch inhabited planet into circumbinary orbit.') };
       }
       const planet = bodies[2];
       if (planet.isDestroyed) {
-        return { status: 'defeat', stars: 0, progress: 0, feedback: 'Planet collided with binary star!' };
+        return { status: 'defeat', stars: 0, progress: 0, feedback: msg('Planet collided with binary star!') };
       }
 
       const dist = Math.sqrt(planet.position.x ** 2 + planet.position.y ** 2);
       if (dist < 40 || dist > 180) {
-        return { status: 'defeat', stars: 0, progress: 0, feedback: 'Planet left stable circumbinary habitable zone!' };
+        return { status: 'defeat', stars: 0, progress: 0, feedback: msg('Planet left stable circumbinary habitable zone!') };
       }
 
       if (elapsed === 0) {
-        return { status: 'in_progress', stars: 0, progress: 0, feedback: 'Too fast! Planet is escaping the binary.' };
+        return { status: 'in_progress', stars: 0, progress: 0, feedback: msg('Too fast! Planet is escaping the binary.') };
       }
 
       const reqTime = 8.0;
       const progress = Math.min(1.0, elapsed / reqTime);
       if (elapsed >= reqTime) {
-        return { status: 'victory', stars: 3, progress: 1.0, feedback: 'Circumbinary Ballet Mastered!' };
+        return { status: 'victory', stars: 3, progress: 1.0, feedback: msg('Circumbinary Ballet Mastered!') };
       }
 
-      return { status: 'in_progress', stars: 0, progress, feedback: `Circumbinary orbit stable... ${(progress * 100).toFixed(0)}%` };
+      return { status: 'in_progress', stars: 0, progress, feedback: msg('Circumbinary orbit stable... {percent}%', { percent: (progress * 100).toFixed(0) }) };
     },
   },
   {
@@ -437,12 +443,12 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'victory',
           stars: 3,
           progress: 1.0,
-          feedback: 'Glorious Saturn-style planetary rings created! 85% particle retention!',
+          feedback: msg('Glorious Saturn-style planetary rings created! 85% particle retention!'),
         };
       }
 
       if (!moon || moon.isDestroyed) {
-        return { status: 'defeat', stars: 0, progress: 0, feedback: 'Moon crashed into planet core!' };
+        return { status: 'defeat', stars: 0, progress: 0, feedback: msg('Moon crashed into planet core!') };
       }
 
       const dist = Math.sqrt(moon.position.x ** 2 + moon.position.y ** 2);
@@ -450,7 +456,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         status: 'in_progress',
         stars: 0,
         progress: Math.min(1.0, elapsed / 8.0),
-        feedback: `Nudge moon inward towards Roche threshold... Distance: ${dist.toFixed(1)} units.`,
+        feedback: msg('Nudge moon inward towards Roche threshold... Distance: {distance} units.', { distance: dist.toFixed(1) }),
       };
     },
   },
@@ -464,6 +470,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
   onResetMission,
   bestStars,
 }) => {
+  const t = useT();
   const mission = PUZZLE_MISSIONS[activeMissionIndex];
   const [isCollapsed, setIsCollapsed] = useState(false);
   const { isUnlocked, requireAccess } = useMonetization();
@@ -514,7 +521,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
                 {bestStars[m.id] && (
                   <span
                     className="flex items-center text-amber-300"
-                    aria-label={`Best: ${bestStars[m.id]} of 3 stars`}
+                    aria-label={t('Best: {stars} of 3 stars', { stars: bestStars[m.id] })}
                   >
                     {bestStars[m.id]}
                     <Star className="w-3 h-3 fill-amber-300" aria-hidden="true" />
@@ -529,9 +536,9 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
           <button
             type="button"
             onClick={onResetMission}
-            aria-label="Restart Mission"
+            aria-label={t('Restart Mission')}
             className="min-w-[32px] min-h-[32px] flex items-center justify-center p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
-            title="Restart Mission"
+            title={t('Restart Mission')}
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -539,9 +546,9 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
             type="button"
             onClick={() => setIsCollapsed((c) => !c)}
             aria-expanded={!isCollapsed}
-            aria-label={isCollapsed ? 'Expand puzzle panel' : 'Collapse puzzle panel'}
+            aria-label={isCollapsed ? t('Expand puzzle panel') : t('Collapse puzzle panel')}
             className="min-w-[32px] min-h-[32px] flex items-center justify-center p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
-            title={isCollapsed ? 'Expand Puzzle' : 'Collapse to View 3D'}
+            title={isCollapsed ? t('Expand Puzzle') : t('Collapse to View 3D')}
           >
             {isCollapsed ? (
               <ChevronDown className="w-4 h-4" aria-hidden="true" />
@@ -556,7 +563,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="font-bold text-slate-100 flex items-center gap-1.5 truncate">
             <Trophy className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-hidden="true" />
-            <span className="truncate">{mission.title}</span>
+            <span className="truncate">{t(mission.title)}</span>
           </span>
           <span className="text-[11px] font-mono text-fuchsia-300 shrink-0">
             {(evalResult.progress * 100).toFixed(0)}%
@@ -568,11 +575,11 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
           <div>
             <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
               <Trophy className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-              <span>{mission.title}</span>
+              <span>{t(mission.title)}</span>
             </h3>
-            <p className="text-xs text-slate-300 mt-1">{mission.description}</p>
+            <p className="text-xs text-slate-300 mt-1">{t(mission.description)}</p>
             <p className="text-[11px] text-fuchsia-400 font-mono mt-1">
-              Target: {mission.targetObjective}
+              {t('Target:')} {t(mission.targetObjective)}
             </p>
           </div>
 
@@ -597,10 +604,10 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
                   }
                 >
                   {evalResult.status === 'victory'
-                    ? 'MISSION ACCOMPLISHED!'
+                    ? t('MISSION ACCOMPLISHED!')
                     : evalResult.status === 'defeat'
-                    ? 'MISSION FAILED'
-                    : 'MISSION IN PROGRESS'}
+                    ? t('MISSION FAILED')
+                    : t('MISSION IN PROGRESS')}
                 </span>
               </div>
 
@@ -633,7 +640,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
               />
             </div>
 
-            <p className="text-xs text-slate-300 font-mono">{evalResult.feedback}</p>
+            <p className="text-xs text-slate-300 font-mono">{t(evalResult.feedback)}</p>
           </div>
         </>
       )}

@@ -44,7 +44,15 @@ import {
   savePuzzleStars,
   saveSandboxToken,
 } from './progress';
+import { BODY_TYPE_NAMES, bodyName, getLanguage, Message, msg, useT } from './i18n';
 import { Sparkles } from 'lucide-react';
+
+const BURN_NAMES: Record<DeltaVDirection, string> = {
+  prograde: 'Prograde',
+  retrograde: 'Retrograde',
+  radial_out: 'Radial Out',
+  radial_in: 'Radial In',
+};
 
 declare global {
   interface Window {
@@ -54,6 +62,8 @@ declare global {
 }
 
 export const App: React.FC = () => {
+  const t = useT();
+  const language = getLanguage();
   const engine = useMemo(() => new GravityEngine(), []);
   const audio = useMemo(() => new CosmicAudioSynth(), []);
   const {
@@ -90,12 +100,12 @@ export const App: React.FC = () => {
     status: 'in_progress' | 'victory' | 'defeat';
     stars: number;
     progress: number;
-    feedback: string;
+    feedback: Message;
   }>({
     status: 'in_progress',
     stars: 0,
     progress: 0,
-    feedback: 'Select or launch bodies to begin.',
+    feedback: msg('Select or launch bodies to begin.'),
   });
 
   const [missionIndex, setMissionIndex] = useState<number>(0);
@@ -166,7 +176,7 @@ export const App: React.FC = () => {
       status: 'in_progress',
       stars: 0,
       progress: 0,
-      feedback: 'Select or launch bodies to begin.',
+      feedback: msg('Select or launch bodies to begin.'),
     });
   };
 
@@ -237,7 +247,7 @@ export const App: React.FC = () => {
     if (!saved || saved.bodies.length === 0) return;
     if (modeRef.current !== 'sandbox' || bodiesRef.current.length > 0) return;
     loadBodies(saved.bodies);
-    triggerEventToast('🌌 Your saved sandbox is back');
+    triggerEventToast(t('🌌 Your saved sandbox is back'));
   };
 
   const triggerEventToast = (msg: string) => {
@@ -388,7 +398,7 @@ export const App: React.FC = () => {
     await saveSandbox();
     applySharedUniverse(universe);
     setIsShareOpen(false);
-    triggerEventToast('🌌 Loaded shared universe!');
+    triggerEventToast(t('🌌 Loaded shared universe!'));
     return true;
   };
 
@@ -402,7 +412,7 @@ export const App: React.FC = () => {
       if (cancelled) return;
       if (shared && shared.bodies.length > 0) {
         applySharedUniverse(shared);
-        triggerEventToast('🌌 Loaded shared universe from link!');
+        triggerEventToast(t('🌌 Loaded shared universe from link!'));
       } else {
         initSolarSystem();
         // Auto-launch first-time onboarding walkthrough after 600ms
@@ -647,7 +657,7 @@ export const App: React.FC = () => {
       setSelectedBodyId(id);
     }
     audio.playLaunchBurst();
-    triggerEventToast(`🚀 Launched ${launchedName} into 3D Spacetime!`);
+    triggerEventToast(t('🚀 Launched {name} into 3D Spacetime!', { name: bodyName(launchedName) }));
   }, [selectedPreset, isMobile, mode, audio, triggerEventToast]);
 
   // Interactive Orbital Thrusters (Absolute or Relative-to-Target Δv Burns)
@@ -680,8 +690,8 @@ export const App: React.FC = () => {
       audio.playLaunchBurst();
       triggerEventToast(
         factor < 1
-          ? `🔥 Retrograde Δv Burn executed on spacecraft!`
-          : `🔥 Prograde Δv Burn executed on spacecraft!`
+          ? t('🔥 Retrograde Δv Burn executed on spacecraft!')
+          : t('🔥 Prograde Δv Burn executed on spacecraft!')
       );
     },
     [audio]
@@ -704,7 +714,12 @@ export const App: React.FC = () => {
         });
       });
       audio.playLaunchBurst();
-      triggerEventToast(`🔥 ${direction.replace('_', ' ').toUpperCase()} burn (${dvMag.toFixed(2)} km/s Δv)`);
+      triggerEventToast(
+        t('🔥 {direction} burn ({dv} km/s Δv)', {
+          direction: t(BURN_NAMES[direction]),
+          dv: dvMag.toFixed(2),
+        })
+      );
     },
     [audio, engine]
   );
@@ -747,7 +762,7 @@ export const App: React.FC = () => {
         )
       );
       audio.playLaunchBurst();
-      triggerEventToast(`🎯 Orbit circularized (Δv = ${spentDv.toFixed(2)} km/s)!`);
+      triggerEventToast(t('🎯 Orbit circularized (Δv = {dv} km/s)!', { dv: spentDv.toFixed(2) }));
     },
     [audio, engine]
   );
@@ -761,13 +776,13 @@ export const App: React.FC = () => {
       color: '#e2e8f0',
     });
     if (!newMoon) {
-      triggerEventToast(`🌙 No room for a stable moon orbit around ${parent.name}`);
+      triggerEventToast(t('🌙 No room for a stable moon orbit around {name}', { name: bodyName(parent.name) }));
       return;
     }
     setBodies((prev) => [...prev, newMoon]);
     setSelectedBodyId(moonId);
     audio.playLaunchBurst();
-    triggerEventToast(`🌙 Spawned ${newMoon.name} in orbit around ${parent.name}!`);
+    triggerEventToast(t('🌙 Added a moon in orbit around {name}!', { name: bodyName(parent.name) }));
   };
 
   // Trigger Manual Cataclysmic Supernova / Shatter Event
@@ -803,13 +818,13 @@ export const App: React.FC = () => {
             : b
         )
       );
-      triggerEventToast(`💥 SUPERNOVA! ${target.name} collapsed into a Relativistic Pulsar!`);
+      triggerEventToast(t('💥 SUPERNOVA! {name} collapsed into a Relativistic Pulsar!', { name: bodyName(target.name) }));
     } else {
       setBodies((prev) =>
         prev.map((b) => (b.id === target.id ? { ...b, isDestroyed: true } : b))
       );
       setSelectedBodyId(null);
-      triggerEventToast(`💥 Cataclysmic detonation shattered ${target.name}!`);
+      triggerEventToast(t('💥 Cataclysmic detonation shattered {name}!', { name: bodyName(target.name) }));
     }
   };
 
@@ -842,7 +857,7 @@ export const App: React.FC = () => {
             setBodies(currentBodies);
             setTimeScale(1);
             setIsPaused(true);
-            triggerEventToast('⏪ That is as far back as the rewind goes');
+            triggerEventToast(t('⏪ That is as far back as the rewind goes'));
           }
         } else {
           frameCounter++;
@@ -872,7 +887,10 @@ export const App: React.FC = () => {
               },
             ]);
             triggerEventToast(
-              `💥 Cataclysmic Impact: ${secondary.name} collided & merged into ${primary.name}!`
+              t('💥 Cataclysmic Impact: {small} collided & merged into {big}!', {
+                small: bodyName(secondary.name),
+                big: bodyName(primary.name),
+              })
             );
           });
 
@@ -892,7 +910,10 @@ export const App: React.FC = () => {
               },
             ]);
             triggerEventToast(
-              `🪐 Roche Limit Crossed! ${moon.name} shattered into 3D Rings around ${primary.name}!`
+              t('🪐 Roche Limit Crossed! {moon} shattered into 3D Rings around {planet}!', {
+                moon: bodyName(moon.name),
+                planet: bodyName(primary.name),
+              })
             );
           });
 
@@ -987,19 +1008,19 @@ export const App: React.FC = () => {
       (mode === 'missions'
         ? currentRealMission.title
         : mode === 'labs'
-        ? GUIDED_LABS[labIndex]?.title || 'Guided Physics Lab'
+        ? t(GUIDED_LABS[labIndex]?.title ?? 'Labs')
         : mode === 'puzzles'
-        ? PUZZLE_MISSIONS[puzzleIndex]?.title || 'Orbital Puzzle'
+        ? t(PUZZLE_MISSIONS[puzzleIndex]?.title ?? 'Puzzles')
         : mode === 'solar_system'
-        ? 'Solar System Simulation'
-        : 'Custom Gravity Sandbox');
+        ? t('Solar System Simulation')
+        : t('Custom Gravity Sandbox'));
     return {
       title,
       bodyCount: activeBodies.length,
       totalMass: `${totalMassNum.toLocaleString(undefined, { maximumFractionDigits: 1 })} M⊕`,
-      dominantName: dominant?.name || 'None',
+      dominantName: dominant ? bodyName(dominant.name) : '—',
     };
-  }, [activeBodies, directorCaption, mode, currentRealMission, puzzleIndex]);
+  }, [activeBodies, directorCaption, mode, currentRealMission, puzzleIndex, labIndex, language]);
 
   const saveWithToast = async (blob: Blob, filename: string, savedMessage: string) => {
     try {
@@ -1007,13 +1028,13 @@ export const App: React.FC = () => {
       if ((await saveFile(blob, filename)) === 'saved') triggerEventToast(savedMessage);
     } catch (err) {
       console.warn('[Media] save failed:', err);
-      triggerEventToast('⚠️ Could not save the file. Please check your free storage.');
+      triggerEventToast(t('⚠️ Could not save the file. Please check your free storage.'));
     }
   };
 
   // Share Universe & Snapshot Card Handler
   const handleOpenShare = async () => {
-    const telemetrySummary = `${systemStats.title} • ${systemStats.bodyCount} Bodies • ${systemStats.totalMass}`;
+    const telemetrySummary = `${systemStats.title} • ${t('{count} Bodies', { count: systemStats.bodyCount })} • ${systemStats.totalMass}`;
     const snap = canvasHandleRef.current?.captureCompositeDataUrl({
       includeHud: !directorHideLabels,
       caption: directorCaption,
@@ -1055,7 +1076,7 @@ export const App: React.FC = () => {
       void saveWithToast(
         dataUrlToBlob(dataUrl),
         `cosmoforge-${Date.now()}.png`,
-        '📸 High-Res 3D Cosmic Snapshot saved!'
+        t('📸 High-Res 3D Cosmic Snapshot saved!')
       );
     }
   };
@@ -1077,7 +1098,7 @@ export const App: React.FC = () => {
     }
 
     if (typeof MediaRecorder === 'undefined') {
-      triggerEventToast('⚠️ Video recording is not supported in this browser.');
+      triggerEventToast(t('⚠️ Video recording is not supported in this browser.'));
       return;
     }
 
@@ -1087,7 +1108,7 @@ export const App: React.FC = () => {
       showWatermark: true,
     });
     if (!capture) {
-      triggerEventToast('⚠️ Unable to initialize 3D video capture stream.');
+      triggerEventToast(t('⚠️ Unable to initialize 3D video capture stream.'));
       return;
     }
 
@@ -1109,7 +1130,7 @@ export const App: React.FC = () => {
     mediaRecorder.onstop = () => {
       capture.stop();
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
-      void saveWithToast(blob, `cosmoforge-clip-${Date.now()}.webm`, '🎬 WebM Video Clip saved!');
+      void saveWithToast(blob, `cosmoforge-clip-${Date.now()}.webm`, t('🎬 WebM Video Clip saved!'));
     };
 
     recorderRef.current = { mediaRecorder, stopStream: capture.stop };
@@ -1200,8 +1221,7 @@ export const App: React.FC = () => {
           <CelestialDrawer
             selectedPreset={selectedPreset}
             onSelectPreset={(type) => {
-              const label = type.replace('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-              requireAccess(`body:${type}`, label, () => {
+              requireAccess(`body:${type}`, BODY_TYPE_NAMES[type], () => {
                 setSelectedPreset(type);
                 setIsSlingshotActive(true);
               });
@@ -1349,7 +1369,7 @@ export const App: React.FC = () => {
             void saveWithToast(
               dataUrlToBlob(snapshotDataUrl),
               `cosmoforge-card-${Date.now()}.png`,
-              '🖼️ Cosmic Snapshot Card saved!'
+              t('🖼️ Cosmic Snapshot Card saved!')
             );
           }
         }}
@@ -1360,7 +1380,7 @@ export const App: React.FC = () => {
         isOpen={isTourOpen && !isShareOpen && !isDirectorMode}
         onComplete={() => {
           setIsTourOpen(false);
-          triggerEventToast("🚀 You're ready! Tap Forge or swipe to bend spacetime.");
+          triggerEventToast(t("🚀 You're ready! Tap Forge or swipe to bend spacetime."));
         }}
         onSkip={() => setIsTourOpen(false)}
       />

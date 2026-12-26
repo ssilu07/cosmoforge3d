@@ -8,6 +8,7 @@ import { CelestialBodyData } from '../types';
 import { GravityEngine } from '../engine/GravityEngine';
 import { FlaskConical, Lock, RotateCcw, Sparkles, ChevronRight, ChevronDown, ChevronUp } from 'lucide-react';
 import { useMonetization } from '../monetization/MonetizationContext';
+import { useT } from '../i18n';
 
 export interface GuidedLabPreset {
   id: 'vis_viva' | 'kepler_third' | 'roche_tidal';
@@ -194,6 +195,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
   onUpdateBodies,
   onResetLab,
 }) => {
+  const t = useT();
   const lab = GUIDED_LABS[activeLabIndex] || GUIDED_LABS[0];
   const uidPrefix = useId();
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -288,7 +290,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                 }`}
               >
                 {locked && <Lock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />}
-                <span>{item.shortTitle}</span>
+                <span>{t(item.shortTitle)}</span>
               </button>
             );
           })}
@@ -298,9 +300,9 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
           <button
             type="button"
             onClick={onResetLab}
-            aria-label="Reset Lab"
+            aria-label={t('Reset Lab')}
             className="min-w-[32px] min-h-[32px] flex items-center justify-center p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
-            title="Reset Lab"
+            title={t('Reset Lab')}
           >
             <RotateCcw className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -308,9 +310,9 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
             type="button"
             onClick={() => setIsCollapsed((c) => !c)}
             aria-expanded={!isCollapsed}
-            aria-label={isCollapsed ? 'Expand lab panel' : 'Collapse lab panel'}
+            aria-label={isCollapsed ? t('Expand lab panel') : t('Collapse lab panel')}
             className="min-w-[32px] min-h-[32px] flex items-center justify-center p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition"
-            title={isCollapsed ? 'Expand Lab' : 'Collapse to View 3D'}
+            title={isCollapsed ? t('Expand Lab') : t('Collapse to View 3D')}
           >
             {isCollapsed ? (
               <ChevronDown className="w-4 h-4" aria-hidden="true" />
@@ -325,7 +327,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="font-bold text-slate-100 flex items-center gap-1.5 truncate">
             <FlaskConical className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
-            <span className="truncate">{lab.title}</span>
+            <span className="truncate">{t(lab.title)}</span>
           </span>
           <span className="px-2 py-0.5 rounded-lg bg-slate-900 border border-cyan-500/40 text-cyan-300 font-mono text-[10px] font-bold shrink-0">
             {lab.formulaLabel}
@@ -338,9 +340,9 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
             <div>
               <h3 className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
                 <FlaskConical className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-                <span>{lab.title}</span>
+                <span>{t(lab.title)}</span>
               </h3>
-              <p className="text-xs text-slate-300 mt-1">{lab.description}</p>
+              <p className="text-xs text-slate-300 mt-1">{t(lab.description)}</p>
             </div>
             <span className="self-start px-2.5 py-1 rounded-xl bg-slate-900 border border-cyan-500/40 text-cyan-300 font-mono text-[11px] font-bold shrink-0">
               {lab.formulaLabel}
@@ -354,7 +356,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                 <div>
                   <div className="flex justify-between text-[11px] font-mono mb-0.5">
                     <label htmlFor={`${uidPrefix}-mass`} className="text-slate-300">
-                      Star Mass (M)
+                      {t('Star Mass (M)')}
                     </label>
                     <span className="text-amber-300 font-bold">{star1.mass.toFixed(0)} M⊕</span>
                   </div>
@@ -365,7 +367,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                     max={5000}
                     step={100}
                     value={star1.mass}
-                    aria-valuetext={`${star1.mass.toFixed(0)} Earth masses`}
+                    aria-valuetext={t('{value} Earth masses', { value: star1.mass.toFixed(0) })}
                     style={sliderStyle(star1.mass, 500, 5000)}
                     onChange={(e) => {
                       const val = Number(e.target.value);
@@ -380,7 +382,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                 <div>
                   <div className="flex justify-between text-[11px] font-mono mb-0.5">
                     <label htmlFor={`${uidPrefix}-temp`} className="text-slate-300">
-                      Star Temp (T*)
+                      {t('Star Temp (T*)')}
                     </label>
                     <span className="text-emerald-300 font-bold">{star1.temperature.toFixed(0)} K</span>
                   </div>
@@ -391,7 +393,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                     max={9500}
                     step={100}
                     value={star1.temperature}
-                    aria-valuetext={`${star1.temperature.toFixed(0)} Kelvin`}
+                    aria-valuetext={t('{value} Kelvin', { value: star1.temperature.toFixed(0) })}
                     style={sliderStyle(star1.temperature, 3500, 9500)}
                     onChange={(e) => {
                       const val = Number(e.target.value);
@@ -420,7 +422,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                 return (
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 text-[11px] font-mono">
                     <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
-                      <div className="text-[10px] text-slate-400">v (Live)</div>
+                      <div className="text-[10px] text-slate-400">{t('v (Live)')}</div>
                       <div className="text-cyan-300 font-bold">{v.toFixed(2)}</div>
                     </div>
                     <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
@@ -432,7 +434,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                       <div className="text-amber-300 font-bold">{vEsc.toFixed(2)}</div>
                     </div>
                     <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
-                      <div className="text-[10px] text-slate-400">Energy (ε)</div>
+                      <div className="text-[10px] text-slate-400">{t('Energy (ε)')}</div>
                       <div className={`font-bold ${eps >= 0 ? 'text-rose-400' : 'text-emerald-300'}`}>
                         {eps.toFixed(1)}
                       </div>
@@ -447,21 +449,21 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                   onClick={() => setLab1OrbitPreset('circular')}
                   className="py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-emerald-950/60 hover:bg-emerald-900/70 text-emerald-300 border border-emerald-700/60 transition"
                 >
-                  Circular (e = 0)
+                  {t('Circular (e = 0)')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setLab1OrbitPreset('elliptical')}
                   className="py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-cyan-950/60 hover:bg-cyan-900/70 text-cyan-300 border border-cyan-700/60 transition"
                 >
-                  Elliptical (e ≈ 0.44)
+                  {t('Elliptical (e ≈ 0.44)')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setLab1OrbitPreset('escape')}
                   className="py-1.5 px-2 rounded-xl text-[11px] font-semibold bg-rose-950/60 hover:bg-rose-900/70 text-rose-300 border border-rose-700/60 transition"
                 >
-                  Test Escape (v &gt; v_esc)
+                  {t('Test Escape (v > v_esc)')}
                 </button>
               </div>
             </div>
@@ -489,7 +491,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                   <div>
                     <div className="flex justify-between text-[11px] font-mono mb-0.5">
                       <label htmlFor={`${uidPrefix}-r1`} className="text-cyan-300">
-                        Inner Radius (a₁)
+                        {t('Inner Radius (a₁)')}
                       </label>
                       <span className="text-slate-100 font-bold">{r1.toFixed(0)} AU</span>
                     </div>
@@ -510,7 +512,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                   <div>
                     <div className="flex justify-between text-[11px] font-mono mb-0.5">
                       <label htmlFor={`${uidPrefix}-r2`} className="text-amber-300">
-                        Outer Radius (a₂)
+                        {t('Outer Radius (a₂)')}
                       </label>
                       <span className="text-slate-100 font-bold">{r2.toFixed(0)} AU</span>
                     </div>
@@ -531,19 +533,19 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
 
                 <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono">
                   <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
-                    <div className="text-[10px] text-cyan-400">Inner T₁² / a₁³</div>
+                    <div className="text-[10px] text-cyan-400">{t('Inner T₁² / a₁³')}</div>
                     <div className="text-slate-100 font-bold">{ratio1.toFixed(5)}</div>
-                    <div className="text-[10px] text-slate-400">T₁ = {c1.orbitalPeriod.toFixed(1)} d</div>
+                    <div className="text-[10px] text-slate-400">T₁ = {c1.orbitalPeriod.toFixed(1)} {t('d')}</div>
                   </div>
                   <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
-                    <div className="text-[10px] text-amber-400">Outer T₂² / a₂³</div>
+                    <div className="text-[10px] text-amber-400">{t('Outer T₂² / a₂³')}</div>
                     <div className="text-slate-100 font-bold">{ratio2.toFixed(5)}</div>
-                    <div className="text-[10px] text-slate-400">T₂ = {c2.orbitalPeriod.toFixed(1)} d</div>
+                    <div className="text-[10px] text-slate-400">T₂ = {c2.orbitalPeriod.toFixed(1)} {t('d')}</div>
                   </div>
                   <div className="bg-slate-950/75 p-2 rounded-lg border border-emerald-800/60">
                     <div className="text-[10px] text-emerald-400">4π² / GM</div>
                     <div className="text-emerald-300 font-bold">{theoreticalRatio.toFixed(5)}</div>
-                    <div className="text-[10px] text-emerald-400/80">Invariant ✓</div>
+                    <div className="text-[10px] text-emerald-400/80">{t('Invariant ✓')}</div>
                   </div>
                 </div>
               </div>
@@ -567,7 +569,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                     <div>
                       <div className="flex flex-wrap justify-between gap-1 text-[11px] font-mono mb-0.5">
                         <label htmlFor={`${uidPrefix}-moonrad`} className="text-slate-300">
-                          Moon Radius (Lower ρ → Larger Roche)
+                          {t('Moon Radius (Lower ρ → Larger Roche)')}
                         </label>
                         <span className="text-rose-300 font-bold">
                           {moon3.radius.toFixed(2)} R⊕ (ρ={rhoM.toFixed(2)})
@@ -580,7 +582,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                         max={3.5}
                         step={0.05}
                         value={moon3.radius}
-                        aria-valuetext={`${moon3.radius.toFixed(2)} Earth radii`}
+                        aria-valuetext={t('{value} Earth radii', { value: moon3.radius.toFixed(2) })}
                         style={sliderStyle(moon3.radius, 1.2, 3.5)}
                         onChange={(e) => {
                           const val = Number(e.target.value);
@@ -594,15 +596,15 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
 
                     <div className="grid grid-cols-3 gap-1.5 text-[11px] font-mono">
                       <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
-                        <div className="text-[10px] text-slate-400">Moon Dist (d)</div>
+                        <div className="text-[10px] text-slate-400">{t('Moon Dist (d)')}</div>
                         <div className="text-cyan-300 font-bold">{dist.toFixed(1)} u</div>
                       </div>
                       <div className="bg-slate-950/75 p-2 rounded-lg border border-rose-800/60">
-                        <div className="text-[10px] text-rose-400">d_Roche Limit</div>
+                        <div className="text-[10px] text-rose-400">{t('d_Roche Limit')}</div>
                         <div className="text-rose-300 font-bold">{dRoche.toFixed(1)} u</div>
                       </div>
                       <div className="bg-slate-950/75 p-2 rounded-lg border border-slate-800/70">
-                        <div className="text-[10px] text-slate-400">Safety Margin</div>
+                        <div className="text-[10px] text-slate-400">{t('Safety Margin')}</div>
                         <div
                           className={`font-bold ${
                             dist - dRoche < 8 ? 'text-amber-300' : 'text-emerald-300'
@@ -629,7 +631,7 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                       }
                       className="w-full py-1.5 px-3 rounded-xl text-xs font-bold bg-gradient-to-r from-amber-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 text-slate-950 transition"
                     >
-                      Apply Retrograde Decay (-12% Δv) Toward Red Roche Ring
+                      {t('Apply Retrograde Decay (-12% Δv) Toward Red Roche Ring')}
                     </button>
                   </>
                 );
@@ -637,14 +639,14 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
                 <div className="flex items-center justify-between gap-2 text-xs font-mono text-emerald-300 py-1">
                   <span className="flex items-center gap-1.5">
                     <Sparkles className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
-                    <span>Tidal forces shattered Icy Moon into a planetary ring system!</span>
+                    <span>{t('Tidal forces shattered Icy Moon into a planetary ring system!')}</span>
                   </span>
                   <button
                     type="button"
                     onClick={onResetLab}
                     className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 font-semibold shrink-0"
                   >
-                    Reset
+                    {t('Reset')}
                   </button>
                 </div>
               )}
@@ -655,11 +657,10 @@ export const GuidedLabsOverlay: React.FC<GuidedLabsOverlayProps> = ({
           <details className="cosmoforge-accordion bg-slate-900/40 rounded-xl border border-slate-800/60 px-3 py-1.5 text-[11px] text-slate-400">
             <summary className="flex items-center gap-1.5 font-semibold text-slate-300 select-none">
               <ChevronRight className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-              <span>How to observe this in 3D</span>
+              <span>{t('How to observe this in 3D')}</span>
             </summary>
             <p className="pt-1.5 leading-relaxed">
-              Enable the <strong>Habitable Zone</strong> (sprout icon) or watch the <strong>3D Ghost Trajectory</strong> and{' '}
-              <strong>Spacetime Funnel</strong> update live as you drag the physics sliders above.
+              {t('Turn on the Habitable Zone (sprout icon), or watch the orbit path and the spacetime funnel change live as you drag the sliders above.')}
             </p>
           </details>
         </>
