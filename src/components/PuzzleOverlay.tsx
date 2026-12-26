@@ -22,6 +22,28 @@ interface PuzzleOverlayProps {
   onResetMission: () => void;
 }
 
+/** Orbital energy and periapsis of a body around a central mass (G = 1). */
+function orbitAround(body: CelestialBodyData, center: Pick<CelestialBodyData, 'mass' | 'position' | 'velocity'>) {
+  const dx = body.position.x - center.position.x;
+  const dy = body.position.y - center.position.y;
+  const vx = body.velocity.x - center.velocity.x;
+  const vy = body.velocity.y - center.velocity.y;
+  const mu = center.mass + body.mass;
+  const h = dx * vy - dy * vx;
+  const energy = 0.5 * (vx * vx + vy * vy) - mu / Math.hypot(dx, dy);
+  const ecc = Math.sqrt(Math.max(0, 1 + (2 * energy * h * h) / (mu * mu)));
+  return { isBound: energy < 0, periapsis: (h * h) / (mu * (1 + ecc)) };
+}
+
+function distanceToL1(earth: CelestialBodyData, moon: CelestialBodyData, probe: CelestialBodyData): number {
+  const k = 1 - Math.cbrt(moon.mass / (3 * earth.mass));
+  const l1X = earth.position.x + (moon.position.x - earth.position.x) * k;
+  const l1Y = earth.position.y + (moon.position.y - earth.position.y) * k;
+  return Math.hypot(probe.position.x - l1X, probe.position.y - l1Y);
+}
+
+const L1_TOLERANCE = 12.0;
+
 export const PUZZLE_MISSIONS: PuzzleMission[] = [
   {
     id: 'm1_orbital_injection',
@@ -46,6 +68,12 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         isDestroyed: false,
       },
     ],
+    isHolding: (bodies) => {
+      const [earth, probe] = bodies;
+      if (!earth || !probe || probe.isDestroyed) return false;
+      const orbit = orbitAround(probe, earth);
+      return orbit.isBound && orbit.periapsis > earth.radius + probe.radius;
+    },
     evaluate: (bodies, elapsed) => {
       if (bodies.length < 2) {
         return {
@@ -97,6 +125,15 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
       const h = dx * vy - dy * vx;
       const energy = 0.5 * v2 - mu / dist;
       const ecc = Math.sqrt(Math.max(0, 1.0 + (2.0 * energy * h * h) / (mu * mu)));
+
+      if (elapsed === 0) {
+        return {
+          status: 'in_progress',
+          stars: 0,
+          progress: 0,
+          feedback: energy >= 0 ? 'Too fast! Probe is escaping Earth.' : 'Orbit too low: probe will hit Earth.',
+        };
+      }
 
       const reqTime = 5.0;
       const progress = Math.min(1.0, elapsed / reqTime);
@@ -167,6 +204,11 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         },
       ];
     },
+    isHolding: (bodies) => {
+      const [earth, moon, probe] = bodies;
+      if (!earth || !moon || !probe || probe.isDestroyed) return false;
+      return distanceToL1(earth, moon, probe) <= L1_TOLERANCE;
+    },
     evaluate: (bodies, elapsed) => {
       if (bodies.length < 3) {
         return {
@@ -184,18 +226,8 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         return { status: 'defeat', stars: 0, progress: 0, feedback: 'Telescope collided with celestial body!' };
       }
 
-      const dx = moon.position.x - earth.position.x;
-      const dy = moon.position.y - earth.position.y;
-      const dEM = Math.sqrt(dx * dx + dy * dy);
-      const gamma = Math.cbrt(moon.mass / (3.0 * earth.mass));
-
-      // L1 target point
-      const l1X = moon.position.x - (dx / dEM) * (dEM * gamma);
-      const l1Y = moon.position.y - (dy / dEM) * (dEM * gamma);
-      const distToL1 = Math.sqrt((tele.position.x - l1X) ** 2 + (tele.position.y - l1Y) ** 2);
-
-      const tol = 12.0;
-      if (distToL1 <= tol) {
+      const distToL1 = distanceToL1(earth, moon, tele);
+      if (distToL1 <= L1_TOLERANCE) {
         const reqTime = 6.0;
         const progress = Math.min(1.0, elapsed / reqTime);
         if (elapsed >= reqTime) {
@@ -318,6 +350,21 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         },
       ];
     },
+    isHolding: (bodies) => {
+      const [starA, starB, planet] = bodies;
+      if (!starA || !starB || !planet || planet.isDestroyed) return false;
+      const dist = Math.hypot(planet.position.x, planet.position.y);
+      const mass = starA.mass + starB.mass;
+      const barycenter = {
+        mass,
+        position: { x: 0, y: 0 },
+        velocity: {
+          x: (starA.mass * starA.velocity.x + starB.mass * starB.velocity.x) / mass,
+          y: (starA.mass * starA.velocity.y + starB.mass * starB.velocity.y) / mass,
+        },
+      };
+      return dist >= 40 && dist <= 180 && orbitAround(planet, barycenter).isBound;
+    },
     evaluate: (bodies, elapsed) => {
       if (bodies.length < 3) {
         return { status: 'in_progress', stars: 0, progress: 0, feedback: 'Launch inhabited planet into circumbinary orbit.' };
@@ -330,6 +377,10 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
       const dist = Math.sqrt(planet.position.x ** 2 + planet.position.y ** 2);
       if (dist < 40 || dist > 180) {
         return { status: 'defeat', stars: 0, progress: 0, feedback: 'Planet left stable circumbinary habitable zone!' };
+      }
+
+      if (elapsed === 0) {
+        return { status: 'in_progress', stars: 0, progress: 0, feedback: 'Too fast! Planet is escaping the binary.' };
       }
 
       const reqTime = 8.0;

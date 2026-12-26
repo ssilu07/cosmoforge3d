@@ -131,6 +131,9 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const actionCountRef = useRef<number>(0);
   const lastInterstitialAtRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
+  /** Bumped when a purchase starts or ends, so an older ownership query cannot overwrite its result. */
+  const purchaseEpochRef = useRef<number>(0);
+  const purchaseInFlightRef = useRef<boolean>(false);
 
   const proMonthlyId = MONETIZATION_CONFIG.products.proMonthly.id;
   const proId = MONETIZATION_CONFIG.products.proUnlock.id;
@@ -157,6 +160,30 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     }
   }, [rewardedUnlocks]);
 
+  // Google Play is the source of truth: a verified answer replaces the local list, so refunded or
+  // expired products lose access. Unverified answers (offline, Play error) never revoke anything.
+  const applyOwnedProducts = useCallback((ids: string[], verified: boolean, epoch: number) => {
+    if (verified && epoch === purchaseEpochRef.current && !purchaseInFlightRef.current) {
+      setOwnedProducts(ids);
+    } else if (ids.length > 0) {
+      setOwnedProducts((prev) => Array.from(new Set([...prev, ...ids])));
+    }
+  }, []);
+
+  // Re-check ownership whenever the app returns to the foreground
+  useEffect(() => {
+    if (!isNative) return;
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible' || purchaseInFlightRef.current) return;
+      const epoch = purchaseEpochRef.current;
+      NativeBilling.initialize()
+        .then((r) => applyOwnedProducts(r.ownedProductIds ?? [], Boolean(r.verified), epoch))
+        .catch((err) => console.warn('[Billing] refresh failed:', err));
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [isNative, applyOwnedProducts]);
+
   // Initialize Native AdMob & Google Play Billing on Android
   useEffect(() => {
     if (!isNative || initializedRef.current) return;
@@ -170,10 +197,9 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       }
 
       try {
+        const epoch = purchaseEpochRef.current;
         const billingInit = await NativeBilling.initialize();
-        if (billingInit.ownedProductIds && billingInit.ownedProductIds.length > 0) {
-          setOwnedProducts((prev) => Array.from(new Set([...prev, ...billingInit.ownedProductIds])));
-        }
+        applyOwnedProducts(billingInit.ownedProductIds ?? [], Boolean(billingInit.verified), epoch);
         const { products } = await NativeBilling.queryProducts({
           productIds: [proId],
           subsProductIds: [proMonthlyId],
@@ -189,7 +215,7 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         console.warn('[Billing] init failed:', err);
       }
     })();
-  }, [isNative, proId, proMonthlyId]);
+  }, [isNative, proId, proMonthlyId, applyOwnedProducts]);
 
   // Sync Native Banner Visibility
   useEffect(() => {
@@ -343,7 +369,12 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       setStatusMessage(null);
       try {
         if (isNative) {
-          const result = await NativeBilling.purchase({ productId, productType });
+          purchaseEpochRef.current += 1;
+          purchaseInFlightRef.current = true;
+          const result = await NativeBilling.purchase({ productId, productType }).finally(() => {
+            purchaseInFlightRef.current = false;
+            purchaseEpochRef.current += 1;
+          });
           if (result.success) {
             setOwnedProducts((prev) => Array.from(new Set([...prev, productId])));
             const pendingCallback = paywallRequest?.onUnlocked;
@@ -386,9 +417,10 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     setStatusMessage(null);
     try {
       if (isNative) {
+        const epoch = purchaseEpochRef.current;
         const result = await NativeBilling.restorePurchases();
+        applyOwnedProducts(result.ownedProductIds ?? [], Boolean(result.verified), epoch);
         if (result.ownedProductIds && result.ownedProductIds.length > 0) {
-          setOwnedProducts((prev) => Array.from(new Set([...prev, ...result.ownedProductIds])));
           setStatusMessage('Purchases restored successfully!');
         } else {
           setStatusMessage(result.message || 'No previous purchases found for this account.');
@@ -406,7 +438,7 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     } finally {
       setIsBusy(false);
     }
-  }, [isNative, ownedProducts.length]);
+  }, [isNative, ownedProducts.length, applyOwnedProducts]);
 
   const value = useMemo<MonetizationContextValue>(
     () => ({

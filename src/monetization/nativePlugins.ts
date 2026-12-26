@@ -22,7 +22,8 @@ export interface BillingProductDetails {
 }
 
 export interface NativeBillingPlugin {
-  initialize(): Promise<{ ready: boolean; ownedProductIds: string[] }>;
+  /** `verified` is true only when Google Play answered every purchase query, so the list is complete. */
+  initialize(): Promise<{ ready: boolean; verified?: boolean; ownedProductIds: string[] }>;
   queryProducts(options: {
     productIds: string[];
     subsProductIds?: string[];
@@ -37,7 +38,7 @@ export interface NativeBillingPlugin {
     productId?: string;
     message?: string;
   }>;
-  restorePurchases(): Promise<{ ownedProductIds: string[]; message?: string }>;
+  restorePurchases(): Promise<{ verified?: boolean; ownedProductIds: string[]; message?: string }>;
 }
 
 export const NativeAdMob = registerPlugin<NativeAdMobPlugin>('AdMobPlugin');

@@ -123,6 +123,21 @@ export const App: React.FC = () => {
   const puzzleElapsedRef = useRef<number>(puzzleElapsed);
   puzzleElapsedRef.current = puzzleElapsed;
 
+  // Latches a solved puzzle so later drift or impacts cannot undo the win
+  const puzzleWonRef = useRef<boolean>(false);
+
+  const resetPuzzleRun = () => {
+    puzzleWonRef.current = false;
+    puzzleElapsedRef.current = 0;
+    setPuzzleElapsed(0);
+    setPuzzleResult({
+      status: 'in_progress',
+      stars: 0,
+      progress: 0,
+      feedback: 'Select or launch bodies to begin.',
+    });
+  };
+
   // Circular history buffer for reverse time rewind
   const historyBufferRef = useRef<CelestialBodyData[][]>([]);
 
@@ -207,31 +222,18 @@ export const App: React.FC = () => {
       createPlanet('mercury', 'Mercury', 'terrestrial', 0.055, 0.85, 34.0, 0.4, '#94a3b8', 440),
       createPlanet('venus', 'Venus', 'terrestrial', 0.815, 1.25, 54.0, 2.1, '#eab308', 737),
       createPlanet('earth', 'Earth', 'terrestrial', 8.0, 1.45, 82.0, -0.75, '#38bdf8', 288),
-      createPlanet('mars', 'Mars', 'terrestrial', 0.5, 1.1, 114.0, 1.15, '#ef4444', 210),
+      createPlanet('mars', 'Mars', 'terrestrial', 0.5, 0.75, 114.0, 1.15, '#ef4444', 210),
       createPlanet('jupiter', 'Jupiter', 'gas_giant', 24.0, 3.8, 162.0, -2.35, '#fb923c', 165),
       createPlanet('saturn', 'Saturn', 'gas_giant', 12.0, 3.2, 224.0, 0.35, '#fde047', 134),
     ];
 
-    // Add Moon to Earth inside Earth's stable gravitational Hill sphere
-    const earth = initialBodies[3];
-    const rMoon = 3.4;
-    const vMoon = Math.sqrt((G * earth.mass) / rMoon);
-    initialBodies.push({
+    // Add Moon to Earth on an orbit that is stable against the Sun's tides
+    const moon = engine.createStableMoon(initialBodies[3], initialBodies, {
       id: 'moon',
       name: 'Moon',
-      type: 'moon',
-      mass: 0.06,
-      radius: 0.22,
-      position: { x: earth.position.x + rMoon, y: earth.position.y },
-      velocity: { x: earth.velocity.x, y: earth.velocity.y + vMoon },
       color: '#cbd5e1',
-      trail: [],
-      temperature: 250,
-      coreFuel: 0,
-      spinAngle: 0,
-      spinSpeed: 0.25,
-      isDestroyed: false,
     });
+    if (moon) initialBodies.push(moon);
 
     // Add Saturn 3D Rings
     const saturn = initialBodies[6];
@@ -387,7 +389,7 @@ export const App: React.FC = () => {
       setTimeScale(mission.recommendedTimeScale);
     } else if (newMode === 'puzzles') {
       setPuzzleIndex(0);
-      setPuzzleElapsed(0);
+      resetPuzzleRun();
       setBodies(PUZZLE_MISSIONS[0].setup());
       setDirectorCaption('');
       setIsPaused(false);
@@ -605,25 +607,16 @@ export const App: React.FC = () => {
 
   // Spawn an Orbiting Moon around the Selected Body
   const handleSpawnMoon = (parent: CelestialBodyData) => {
-    const rOrbit = Math.max(6.0, parent.radius * 3.0);
-    const vOrbit = Math.sqrt((engine.G * parent.mass) / rOrbit);
     const moonId = `moon_${Date.now()}`;
-    const newMoon: CelestialBodyData = {
+    const newMoon = engine.createStableMoon(parent, bodiesRef.current, {
       id: moonId,
       name: `${parent.name} Moon`,
-      type: 'moon',
-      mass: Math.max(0.01, parent.mass * 0.002),
-      radius: Math.max(0.55, parent.radius * 0.28),
-      position: { x: parent.position.x + rOrbit, y: parent.position.y },
-      velocity: { x: parent.velocity.x, y: parent.velocity.y + vOrbit },
       color: '#e2e8f0',
-      trail: [],
-      temperature: 180,
-      coreFuel: 0,
-      spinAngle: 0,
-      spinSpeed: 0.35,
-      isDestroyed: false,
-    };
+    });
+    if (!newMoon) {
+      triggerEventToast(`🌙 No room for a stable moon orbit around ${parent.name}`);
+      return;
+    }
     setBodies((prev) => [...prev, newMoon]);
     setSelectedBodyId(moonId);
     audio.playLaunchBurst();
@@ -775,11 +768,16 @@ export const App: React.FC = () => {
           // Advance Elapsed Clock for Missions / Puzzles
           const shouldSyncUi = structureChanged || now - lastUiSyncTime >= 125;
           if (modeRef.current === 'puzzles') {
-            const nextElapsed = puzzleElapsedRef.current + effectiveDt;
+            const puzzle = PUZZLE_MISSIONS[puzzleIndexRef.current];
+            // Hold-type puzzles only accumulate time while the objective is actually being met
+            const isHolding = puzzle.isHolding?.(currentBodies) ?? true;
+            const nextElapsed = isHolding ? puzzleElapsedRef.current + effectiveDt : 0;
             puzzleElapsedRef.current = nextElapsed;
-            if (shouldSyncUi) {
+            if (shouldSyncUi && !puzzleWonRef.current) {
+              const result = puzzle.evaluate(currentBodies, nextElapsed);
+              puzzleWonRef.current = result.status === 'victory';
               setPuzzleElapsed(nextElapsed);
-              setPuzzleResult(PUZZLE_MISSIONS[puzzleIndexRef.current].evaluate(currentBodies, nextElapsed));
+              setPuzzleResult(result);
             }
           } else if (modeRef.current === 'missions' && shouldSyncUi) {
             setMissionElapsed((prev) => prev + effectiveDt);
@@ -1064,7 +1062,10 @@ export const App: React.FC = () => {
             }}
             isSlingshotActive={isSlingshotActive}
             onToggleSlingshot={() => setIsSlingshotActive((prev) => !prev)}
-            onClearUniverse={() => setBodies([])}
+            onClearUniverse={() => {
+              setBodies([]);
+              resetPuzzleRun();
+            }}
             isOpen={isDrawerOpen}
             onClose={() => setIsDrawerOpen(false)}
           />
@@ -1146,16 +1147,16 @@ export const App: React.FC = () => {
               activeMissionIndex={puzzleIndex}
               onSelectMissionIndex={(idx) => {
                 setPuzzleIndex(idx);
-                setPuzzleElapsed(0);
+                resetPuzzleRun();
               }}
               onLoadMissionBodies={(newBodies) => {
                 setBodies(newBodies);
-                setPuzzleElapsed(0);
+                resetPuzzleRun();
               }}
               evalResult={puzzleResult}
               onResetMission={() => {
                 void maybeShowInterstitial('puzzle_reset');
-                setPuzzleElapsed(0);
+                resetPuzzleRun();
                 setBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
               }}
             />

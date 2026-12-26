@@ -26,6 +26,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Native Capacitor plugin for Google Play Billing Library v8.
@@ -307,8 +308,10 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
 
     private void resolveWithOwnedPurchases(PluginCall call, boolean includeReadyFlag) {
         Set<String> owned = new HashSet<>();
-        queryOwnedByType(BillingClient.ProductType.INAPP, owned, () -> {
-            queryOwnedByType(BillingClient.ProductType.SUBS, owned, () -> {
+        // Stays true only if Play answers both queries; the web layer revokes access only when verified.
+        AtomicBoolean verified = new AtomicBoolean(true);
+        queryOwnedByType(BillingClient.ProductType.INAPP, owned, verified, () -> {
+            queryOwnedByType(BillingClient.ProductType.SUBS, owned, verified, () -> {
                 JSArray ownedArr = new JSArray();
                 for (String id : owned) {
                     ownedArr.put(id);
@@ -317,14 +320,21 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
                 if (includeReadyFlag) {
                     ret.put("ready", true);
                 }
+                ret.put("verified", verified.get());
                 ret.put("ownedProductIds", ownedArr);
                 call.resolve(ret);
             });
         });
     }
 
-    private void queryOwnedByType(String productType, Set<String> owned, Runnable onDone) {
+    private void queryOwnedByType(
+        String productType,
+        Set<String> owned,
+        AtomicBoolean verified,
+        Runnable onDone
+    ) {
         if (billingClient == null) {
+            verified.set(false);
             onDone.run();
             return;
         }
@@ -340,6 +350,8 @@ public class BillingPlugin extends Plugin implements PurchasesUpdatedListener {
                         owned.addAll(purchase.getProducts());
                     }
                 }
+            } else {
+                verified.set(false);
             }
             onDone.run();
         });

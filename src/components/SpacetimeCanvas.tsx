@@ -233,6 +233,28 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     }
   }, []);
 
+  // Planets are drawn larger than their physics radius, which would swallow close moons.
+  // Push a moon's drawn position out to just above the drawn surface; physics is untouched.
+  const getVisualPosition = useCallback(
+    (b: CelestialBodyData, all: CelestialBodyData[], isHero: boolean): { x: number; y: number } => {
+      if (b.type !== 'moon') return b.position;
+      const moonRadius = getVisualRadius(b, isHero);
+      for (const p of all) {
+        if (p.isDestroyed || p.type === 'moon' || p.mass <= b.mass) continue;
+        const dx = b.position.x - p.position.x;
+        const dy = b.position.y - p.position.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = (getVisualRadius(p, isHero) + moonRadius) * 1.15;
+        if (dist > 1e-6 && dist < minDist) {
+          const k = minDist / dist;
+          return { x: p.position.x + dx * k, y: p.position.y + dy * k };
+        }
+      }
+      return b.position;
+    },
+    [getVisualRadius]
+  );
+
   // Camera Preset Switcher
   const applyCameraPreset = useCallback((preset: 'cinema' | 'funnel' | 'top' | 'closeup') => {
     setActiveCamPreset(preset);
@@ -1079,7 +1101,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         }
 
         const vRadius = getVisualRadius(b, isHero);
-        rec.group.position.set(b.position.x, 0, b.position.y);
+        const drawPos = getVisualPosition(b, currentBodies, isHero);
+        rec.group.position.set(drawPos.x, 0, drawPos.y);
         rec.group.scale.setScalar(vRadius);
 
         // Orient spacecraft nose along velocity vector or rotate planets
@@ -1156,8 +1179,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         // Update Vertical Gravity Funnel Plumb Line (in-place, using precomputed well constants)
         if (showGridRef.current) {
           let localWell = 0;
-          const bx = b.position.x;
-          const bz = b.position.y;
+          const bx = drawPos.x;
+          const bz = drawPos.y;
           for (let k = 0; k < activeWellCount; k++) {
             const dx = bx - gridBodyX[k];
             const dz = bz - gridBodyZ[k];
@@ -1589,12 +1612,13 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           const b = currentBodies[bIdx];
           if (b.isDestroyed) continue;
           const vRad = getVisualRadius(b, isHero);
-          const scr = project3D(b.position.x, vRad * 1.15, b.position.y);
+          const drawPos = getVisualPosition(b, currentBodies, isHero);
+          const scr = project3D(drawPos.x, vRad * 1.15, drawPos.y);
           if (!scr.visible) continue;
           const scrX = scr.x;
           const scrY = scr.y;
 
-          const centerScr = project3D(b.position.x, 0, b.position.y);
+          const centerScr = project3D(drawPos.x, 0, drawPos.y);
           if (!centerScr.visible) continue;
           const centerX = centerScr.x;
           const centerY = centerScr.y;
@@ -1602,9 +1626,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           // Velocity Vector Arrow
           if (showVelRef.current) {
             const vEnd = project3D(
-              b.position.x + b.velocity.x * 2.2,
+              drawPos.x + b.velocity.x * 2.2,
               0,
-              b.position.y + b.velocity.y * 2.2
+              drawPos.y + b.velocity.y * 2.2
             );
             if (vEnd.visible) {
               ctx.strokeStyle = '#22c55e';
@@ -1752,7 +1776,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
       renderer.dispose();
     };
-  }, [engine, getVisualRadius]);
+  }, [engine, getVisualRadius, getVisualPosition]);
 
   // Pointer Down: Slingshot, 3D Orbit / Pan, or Multi-Touch Pinch
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1913,7 +1937,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
       for (const b of bodies) {
         if (b.isDestroyed) continue;
-        const v = new THREE.Vector3(b.position.x, 0, b.position.y);
+        const drawPos = getVisualPosition(b, bodies, heroScale);
+        const v = new THREE.Vector3(drawPos.x, 0, drawPos.y);
         v.project(cameraRef.current);
         if (v.z >= 1.0) continue;
         const bx = (v.x * 0.5 + 0.5) * w;
@@ -1955,7 +1980,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
     for (const b of bodies) {
       if (b.isDestroyed) continue;
-      const v = new THREE.Vector3(b.position.x, 0, b.position.y);
+      const drawPos = getVisualPosition(b, bodies, heroScale);
+      const v = new THREE.Vector3(drawPos.x, 0, drawPos.y);
       v.project(cameraRef.current);
       if (v.z >= 1.0) continue;
       const bx = (v.x * 0.5 + 0.5) * w;

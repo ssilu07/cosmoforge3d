@@ -73,6 +73,8 @@ export interface PuzzleMission {
   description: string;
   targetObjective: string;
   setup: () => CelestialBodyData[];
+  /** For "hold for N seconds" goals: `elapsed` counts only while this is true and restarts when it is not. */
+  isHolding?: (bodies: CelestialBodyData[]) => boolean;
   evaluate: (bodies: CelestialBodyData[], elapsed: number) => {
     status: 'in_progress' | 'victory' | 'defeat';
     stars: number;

@@ -11,6 +11,9 @@ import {
   Vector2D,
 } from '../types';
 
+/** Moon radius relative to its parent. Kept small so several moons can share a planet without scattering each other. */
+const MOON_SCALE = 0.02;
+
 export class GravityEngine {
   public G: number = 1.0;
   public softening: number = 0.05; // Plummer epsilon
@@ -460,6 +463,90 @@ export class GravityEngine {
     const rhoM = satellite.mass / volM;
     if (rhoM <= 0) return 0;
     return 2.44 * primary.radius * Math.cbrt(rhoP / rhoM);
+  }
+
+  /**
+   * Places a moon on a long-lived circular orbit around `parent`, or returns null when no such orbit exists.
+   * - Orbit stays within 35% of the Hill radius, so heavier bodies cannot strip the moon away.
+   * - Density is chosen so the orbit sits safely outside the Roche limit of the parent and heavier bodies.
+   */
+  public createStableMoon(
+    parent: CelestialBodyData,
+    bodies: CelestialBodyData[],
+    identity: { id: string; name: string; color: string }
+  ): CelestialBodyData | null {
+    const others = bodies.filter((b) => !b.isDestroyed && b.id !== parent.id);
+    const heavier = others
+      .filter((b) => b.mass > parent.mass)
+      .map((b) => ({
+        body: b,
+        dist: Math.hypot(b.position.x - parent.position.x, b.position.y - parent.position.y),
+      }));
+
+    let hill = Infinity;
+    for (const { body, dist } of heavier) {
+      hill = Math.min(hill, dist * Math.cbrt(parent.mass / (3 * body.mass)));
+    }
+
+    const orbit = Math.min(Math.max(6.0, parent.radius * 3.0), hill * 0.35);
+    // Leave clearance above the surface for the orbit's natural eccentricity swings
+    const radius = Math.min(parent.radius * MOON_SCALE, (orbit * 0.85 - parent.radius) * 0.9);
+    if (radius < parent.radius * MOON_SCALE * 0.5) return null;
+
+    // Invert d_Roche = 2.44 * R * (rhoP / rhoM)^(1/3) to get the minimum safe moon density
+    const minDensity = (p: CelestialBodyData, maxRoche: number): number =>
+      (p.mass / Math.pow(p.radius, 3)) * Math.pow((2.44 * p.radius) / maxRoche, 3);
+    let density = minDensity(parent, orbit * 0.75);
+    for (const { body, dist } of heavier) {
+      density = Math.max(density, minDensity(body, dist * 0.5));
+    }
+    const mass = density * Math.pow(radius, 3);
+
+    // Share the orbit with existing moons at a stable 60 degree (Trojan) spacing where possible
+    const taken = others
+      .filter((b) => b.mass < parent.mass)
+      .map((b) => ({ x: b.position.x - parent.position.x, y: b.position.y - parent.position.y }))
+      .filter((d) => Math.hypot(d.x, d.y) < orbit * 2)
+      .map((d) => Math.atan2(d.y, d.x));
+    let angle = 0;
+    if (taken.length > 0) {
+      let bestClearance = -1;
+      for (const base of taken) {
+        for (const offset of [Math.PI / 3, -Math.PI / 3]) {
+          const candidate = base + offset;
+          const clearance = Math.min(
+            ...taken.map((t) => Math.abs(Math.atan2(Math.sin(candidate - t), Math.cos(candidate - t))))
+          );
+          if (clearance > bestClearance + 1e-6) {
+            bestClearance = clearance;
+            angle = candidate;
+          }
+        }
+      }
+      if (bestClearance < Math.PI / 4) return null;
+    }
+
+    const speed = Math.sqrt((this.G * (parent.mass + mass)) / orbit);
+    return {
+      ...identity,
+      type: 'moon',
+      mass,
+      radius,
+      position: {
+        x: parent.position.x + Math.cos(angle) * orbit,
+        y: parent.position.y + Math.sin(angle) * orbit,
+      },
+      velocity: {
+        x: parent.velocity.x - Math.sin(angle) * speed,
+        y: parent.velocity.y + Math.cos(angle) * speed,
+      },
+      trail: [],
+      temperature: parent.type === 'star' || parent.type === 'hypergiant' ? 250 : parent.temperature,
+      coreFuel: 0,
+      spinAngle: 0,
+      spinSpeed: 0.35,
+      isDestroyed: false,
+    };
   }
 
   /**
