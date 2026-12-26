@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 
 import { RealFacts } from '../data/solarSystem';
+import { surfaceTemperature } from '../engine/GravityEngine';
 import { BODY_TYPE_NAMES, bodyName, getLanguage, useT } from '../i18n';
 
 const PUSH_STRENGTHS = [
@@ -187,7 +188,9 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
               icon={<Flame className="w-3 h-3 text-rose-400" />}
               label={t('Temperature')}
               value={
-                Array.isArray(realFacts.temperature)
+                (selectedBody.impactHeat ?? 0) > 0.02
+                  ? degrees(Math.round(surfaceTemperature(selectedBody) - 273.15))
+                  : Array.isArray(realFacts.temperature)
                   ? t('{a} to {b}', { a: degrees(realFacts.temperature[0]), b: degrees(realFacts.temperature[1]) })
                   : degrees(realFacts.temperature)
               }
@@ -248,7 +251,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
             <Fact
               icon={<Flame className="w-3 h-3 text-rose-400" />}
               label={t('Temperature')}
-              value={degrees(Math.round(selectedBody.temperature - 273.15))}
+              value={degrees(Math.round(surfaceTemperature(selectedBody) - 273.15))}
             />
           </>
         )}

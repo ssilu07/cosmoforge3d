@@ -5,13 +5,13 @@
 //  - Procedural 3D PBR Planet Textures, Bump Maps, Rotating Clouds & City Lights
 //  - Real 3D Deformed Spacetime Gravity Funnel with Heatmap Vertex Coloring
 //  - Volumetric Solar Corona, Relativistic Black Hole Disk & Pulsar Beams
-//  - 3D Particle Collision Explosions & Expanding Shockwave Rings
+//  - Collisions Sized by Impact Energy, with Molten Surfaces that Cool Over Time
 //  - Razor-Sharp Projected 3D-to-2D Tactical HUD Overlay & Slingshot Raycaster
 // ============================================================================
 
 import React, { useRef, useEffect, useState, useCallback, forwardRef, useImperativeHandle } from 'react';
 import * as THREE from 'three';
-import { CelestialBodyData, Vector2D } from '../types';
+import { CelestialBodyData, ImpactDetails, Vector2D } from '../types';
 import { GravityEngine } from '../engine/GravityEngine';
 import { bodyName, useT } from '../i18n';
 import {
@@ -22,17 +22,20 @@ import {
   getPlanetaryRingTexture,
   getPlanetTextures,
 } from '../engine/ProceduralPlanetTextures';
+import { createImpactEffect, ImpactEffect } from '../engine/ImpactEffects';
 import {
   applyPlanetShading,
   createAccretionDiskMaterial,
   createAsteroidGeometry,
   createAtmosphereMaterial,
   createBeamMaterial,
+  createHeatUniforms,
   createMilkyWay,
   createRadialRingGeometry,
   createRingMaterial,
   createStarfield,
   createStarMaterial,
+  HeatUniforms,
 } from '../engine/SpaceMaterials';
 import {
   Camera,
@@ -56,6 +59,8 @@ export interface ExplosionEventData {
   radius: number;
   type: 'collision' | 'roche' | 'supernova';
   label?: string;
+  /** Collisions only: what hit what, and how hard */
+  impact?: ImpactDetails & { primary: CelestialBodyData; secondary: CelestialBodyData };
 }
 
 export interface CaptureCompositeOptions {
@@ -131,8 +136,13 @@ interface BodyMeshRecord {
   sunDir: THREE.Vector3;
   group: THREE.Group;
   sphere: THREE.Mesh;
+  heat: HeatUniforms;
+  /** Halo around a body that is glowing hot, added on its first impact */
+  heatGlow?: THREE.Sprite;
   clouds?: THREE.Mesh;
   atmosphere?: THREE.Mesh;
+  /** Colour of the air when it is not glowing hot */
+  airColor?: THREE.Color;
   ringMesh?: THREE.Mesh;
   accretionDisk?: THREE.Mesh;
   pulsarCone1?: THREE.Mesh;
@@ -155,10 +165,20 @@ interface ActiveExplosion3D {
   points: THREE.Points;
   velocities: Float32Array;
   shockwave: THREE.Mesh;
-  flashLight: THREE.PointLight;
   age: number;
   maxAge: number;
 }
+
+interface ActiveImpact {
+  effect: ImpactEffect;
+  primaryId: string;
+  /** Reach of the flash light, from the size of what crashed */
+  flashReach: number;
+}
+
+const AXIS_Y = new THREE.Vector3(0, 1, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+const HOT_AIR = new THREE.Color(1.0, 0.32, 0.08);
 
 export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, SpacetimeCanvasProps>(({
   bodies,
@@ -270,6 +290,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const spawnedExplosionIdsRef = useRef<Set<string>>(new Set());
   const activeExplosionsRef = useRef<ActiveExplosion3D[]>([]);
+  const activeImpactsRef = useRef<ActiveImpact[]>([]);
 
   // Compute visual radius so planets look detailed and 3D in Hero Scale mode
   const getVisualRadius = useCallback((b: CelestialBodyData, isHero: boolean): number => {
@@ -551,6 +572,25 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       if (spawnedExplosionIdsRef.current.has(exp.id)) continue;
       spawnedExplosionIdsRef.current.add(exp.id);
 
+      if (exp.impact) {
+        const { primary, secondary, angle, heat } = exp.impact;
+        const impactorRadius = getVisualRadius(secondary, heroScaleRef.current);
+        const effect = createImpactEffect({
+          angle,
+          heat,
+          bodyRadius: getVisualRadius(primary, heroScaleRef.current),
+          impactorRadius,
+          impactorColor: secondary.color,
+          isSwallowed: primary.type === 'black_hole',
+          isMobile: window.innerWidth < 1024,
+          glowTexture: getGlowSpriteTexture(),
+        });
+        effect.group.position.set(exp.x, 0, exp.y);
+        scene.add(effect.group);
+        activeImpactsRef.current.push({ effect, primaryId: primary.id, flashReach: impactorRadius });
+        continue;
+      }
+
       const group = new THREE.Group();
       group.position.set(exp.x, 0, exp.y);
 
@@ -613,10 +653,6 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       const shockwave = new THREE.Mesh(ringGeo, ringMat);
       group.add(shockwave);
 
-      // 3. Intense Flash PointLight
-      const flashLight = new THREE.PointLight(0xffedd5, 8.0, 250);
-      group.add(flashLight);
-
       scene.add(group);
       activeExplosionsRef.current.push({
         id: exp.id,
@@ -624,12 +660,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         points,
         velocities,
         shockwave,
-        flashLight,
         age: 0,
         maxAge: 2.2,
       });
     }
-  }, [explosions]);
+  }, [explosions, getVisualRadius]);
 
   // Master Three.js Lifecycle & Render Loop
   useEffect(() => {
@@ -671,6 +706,10 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const distantSun = new THREE.DirectionalLight(0xfff4e2, 0);
     distantSun.position.set(-0.75, 0.35, 0.55).normalize();
     scene.add(distantSun);
+
+    // One shared light for every flash: adding lights later would recompile all planet shaders mid-crash
+    const flashLight = new THREE.PointLight(0xffd9a8, 0, 0, 1);
+    scene.add(flashLight);
 
     // 3. Star backdrop + Milky Way, kept centred on the camera so it reads as infinitely far
     const starField = createStarfield(isMobileViewport ? 2200 : 6000, renderer.getPixelRatio());
@@ -877,9 +916,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
       const sunDir = new THREE.Vector3(1, 0, 0);
       const sunUniform = { value: sunDir };
+      const heat = createHeatUniforms(b.type !== 'gas_giant');
       let sphereMat: THREE.Material;
       let clouds: THREE.Mesh | undefined;
       let atmosphere: THREE.Mesh | undefined;
+      let airColor: THREE.Color | undefined;
       let accretionDisk: THREE.Mesh | undefined;
       let pulsarCone1: THREE.Mesh | undefined;
       let pulsarCone2: THREE.Mesh | undefined;
@@ -888,7 +929,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
       if (b.type === 'star' || b.type === 'hypergiant') {
         const isBlue = b.type === 'hypergiant' || b.color === '#3b82f6';
-        sphereMat = createStarMaterial(texBundle.map, shaderTime, isBlue);
+        sphereMat = createStarMaterial(texBundle.map, shaderTime, isBlue, heat);
 
         // Glowing Solar Corona Sprite
         const spriteMat = new THREE.SpriteMaterial({
@@ -938,7 +979,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         pointLight = new THREE.PointLight(0xffc48a, 2.8, 0, 0);
         group.add(pointLight);
       } else if (b.type === 'pulsar') {
-        sphereMat = createStarMaterial(texBundle.map, shaderTime, true);
+        sphereMat = createStarMaterial(texBundle.map, shaderTime, true, heat);
 
         // Bipolar Relativistic Synchrotron Radiation Cones
         const coneGeo = new THREE.ConeGeometry(0.9, 10.0, 24, 1, true);
@@ -1042,7 +1083,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           emissiveMap: texBundle.emissiveMap ?? null,
           emissiveIntensity: 0.9,
         });
-        applyPlanetShading(bodyMat, air ? air.color.clone().multiplyScalar(air.strength * 0.55) : null);
+        applyPlanetShading(bodyMat, air ? air.color.clone().multiplyScalar(air.strength * 0.55) : null, heat);
         sphereMat = bodyMat;
 
         // Rotating 3D Cloud Layer for Earth-like worlds
@@ -1061,6 +1102,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         // Thin sunlit halo of scattered light around the limb
         if (air) {
           const glow = air.color.clone().multiplyScalar(air.strength);
+          airColor = glow.clone();
           atmosphere = new THREE.Mesh(sphereGeo, createAtmosphereMaterial(glow, air.shell, sunUniform));
           atmosphere.scale.setScalar(air.shell);
           group.add(atmosphere);
@@ -1114,8 +1156,10 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         sunDir,
         group,
         sphere,
+        heat,
         clouds,
         atmosphere,
+        airColor,
         accretionDisk,
         pulsarCone1,
         pulsarCone2,
@@ -1176,6 +1220,45 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const gridPosArr = gridGeo.attributes.position.array as Float32Array;
     const gridColArr = gridGeo.attributes.color.array as Float32Array;
     const gridVertCount = gridGeo.attributes.position.count;
+
+    /** Shows how hot a body still is from its last impact: molten surface, halo, burnt-off clouds. */
+    const syncImpactHeat = (rec: BodyMeshRecord, b: CelestialBodyData) => {
+      const heat = b.impactHeat ?? 0;
+      if (heat === 0 && rec.heat.uHeat.value === 0) return;
+      rec.heat.uHeat.value = heat;
+      // Undo the tilt and spin at the time of impact, so the scar turns with the surface
+      const angle = b.impactAngle ?? 0;
+      rec.heat.uImpactDir.value
+        .set(Math.cos(angle), 0, Math.sin(angle))
+        .applyAxisAngle(AXIS_Z, -rec.sphere.rotation.z)
+        .applyAxisAngle(AXIS_Y, -(b.impactSpin ?? 0));
+
+      // Only a serious impact changes the air of the whole planet
+      const airHeat = THREE.MathUtils.smoothstep(heat, 0.12, 0.45);
+      if (rec.clouds) {
+        (rec.clouds.material as THREE.MeshStandardMaterial).opacity = 1 - airHeat;
+      }
+      if (rec.atmosphere && rec.airColor) {
+        (rec.atmosphere.material as THREE.ShaderMaterial).uniforms.uColor.value
+          .copy(rec.airColor)
+          .lerp(HOT_AIR, airHeat);
+      }
+      if (b.type === 'star' || b.type === 'hypergiant' || b.type === 'pulsar') return;
+      if (!rec.heatGlow) {
+        rec.heatGlow = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTex,
+            color: 0xff5a1c,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        rec.group.add(rec.heatGlow);
+      }
+      rec.heatGlow.scale.setScalar(3 + 1.4 * heat);
+      (rec.heatGlow.material as THREE.SpriteMaterial).opacity = airHeat * heat * 0.75;
+    };
 
     // Main 60 FPS Animation & Render Loop
     let animId: number;
@@ -1257,6 +1340,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         if (rec.pulsarCone1 && rec.pulsarCone1.parent) {
           rec.pulsarCone1.parent.rotation.y = b.spinAngle * 4.0;
         }
+
+        syncImpactHeat(rec, b);
 
         // Attach or update 3D Planetary Rings (e.g., Saturn or newly Roche-shattered ring!)
         if (b.rings && !rec.lastRingState) {
@@ -1492,7 +1577,25 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         rocheRingMesh.visible = false;
       }
 
-      // C. Update 3D Particle Explosions & Shockwaves
+      // C. Update impacts, supernovae & tidal break-ups
+      flashLight.intensity = 0;
+      for (let i = activeImpactsRef.current.length - 1; i >= 0; i--) {
+        const { effect, primaryId, flashReach } = activeImpactsRef.current[i];
+        if (!effect.update(dt)) {
+          scene.remove(effect.group);
+          disposeObjectResources(effect.group);
+          activeImpactsRef.current.splice(i, 1);
+          continue;
+        }
+        // Debris shares the motion of the body it came from
+        const struck = bodyMeshes.get(primaryId);
+        if (struck) effect.group.position.copy(struck.group.position);
+        const intensity = effect.flash * flashReach * 14;
+        if (intensity > flashLight.intensity) {
+          flashLight.intensity = intensity;
+          flashLight.position.copy(effect.group.position).add(effect.flashOffset);
+        }
+      }
       for (let i = activeExplosionsRef.current.length - 1; i >= 0; i--) {
         const exp = activeExplosionsRef.current[i];
         exp.age += dt;
@@ -1520,7 +1623,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         const ringScale = 1.0 + progress * 38.0;
         exp.shockwave.scale.setScalar(ringScale);
         (exp.shockwave.material as THREE.MeshBasicMaterial).opacity = (1.0 - progress) * 0.9;
-        exp.flashLight.intensity = Math.max(0, (1.0 - progress * 2.0) * 8.0);
+        const flash = Math.max(0, 1.0 - progress * 2.0) * 60.0;
+        if (flash > flashLight.intensity) {
+          flashLight.intensity = flash;
+          flashLight.position.copy(exp.group.position);
+        }
       }
 
       updateOrbitLines(currentBodies, selectedId, frameCounter % 6 === 0);
@@ -1914,6 +2021,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         disposeObjectResources(exp.group);
       }
       activeExplosionsRef.current = [];
+      for (const { effect } of activeImpactsRef.current) {
+        scene.remove(effect.group);
+        disposeObjectResources(effect.group);
+      }
+      activeImpactsRef.current = [];
 
       disposeObjectResources(starField);
       disposeObjectResources(milkyWay);

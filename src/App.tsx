@@ -986,13 +986,14 @@ export const App: React.FC = () => {
           const prevCount = currentBodies.length;
           engine.stepVelocityVerlet(currentBodies, effectiveDt);
           engine.updatePlanetaryTemperatures(currentBodies);
+          engine.coolImpacts(currentBodies, effectiveDt);
 
           let structureChanged = false;
 
           // Evaluate Collisions & Mergers -> Trigger 3D Particle Shockwave!
-          engine.resolveCollisions(currentBodies, (primary, secondary) => {
+          engine.resolveCollisions(currentBodies, (primary, secondary, impact) => {
             structureChanged = true;
-            audio.playSupernovaBoom();
+            audio.playSupernovaBoom(0.3 + 0.7 * impact.heat);
             setExplosions((prev) => [
               ...prev.slice(-6),
               {
@@ -1002,6 +1003,7 @@ export const App: React.FC = () => {
                 color: secondary.color,
                 radius: primary.radius + secondary.radius,
                 type: 'collision',
+                impact: { ...impact, primary, secondary },
               },
             ]);
             track('crash');

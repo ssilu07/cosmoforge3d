@@ -31,6 +31,11 @@ export interface CelestialBodyData {
   color: string;
   trail: Vector2D[];
   temperature: number; // Kelvin
+  /** Heat left over from the last collision, 1 (fully molten) down to 0. Kept apart from sunlight warming. */
+  impactHeat?: number;
+  /** World direction of that impact from the body's centre, and the body's spin at the time (radians) */
+  impactAngle?: number;
+  impactSpin?: number;
   coreFuel: number; // 0.0 - 1.0 for stars
   spinAngle: number; // Radians
   spinSpeed: number; // Radians per sec
@@ -42,6 +47,14 @@ export interface CelestialBodyData {
     outerRadius: number;
     color: string;
   };
+}
+
+/** What happened at the moment two bodies met. */
+export interface ImpactDetails {
+  /** Direction from the bigger body's centre to the point of contact (radians) */
+  angle: number;
+  /** How violent the impact was, 0 to 1 */
+  heat: number;
 }
 
 export type WorkbenchMode = 'sandbox' | 'solar_system' | 'labs' | 'missions' | 'puzzles';

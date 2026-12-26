@@ -116,8 +116,9 @@ export class CosmicAudioSynth {
 
   /**
    * Cataclysmic Supernova / Merger bass explosion with high-frequency shimmer.
+   * `strength` (0 to 1) makes small impacts quieter.
    */
-  public playSupernovaBoom(): void {
+  public playSupernovaBoom(strength = 1): void {
     if (!this.ctx || !this.masterGain || this.isMuted) return;
     this.resume();
 
@@ -131,7 +132,7 @@ export class CosmicAudioSynth {
     osc.frequency.setValueAtTime(95.0, now);
     osc.frequency.exponentialRampToValueAtTime(24.0, now + 1.2);
 
-    gain.gain.setValueAtTime(0.6, now);
+    gain.gain.setValueAtTime(0.6 * strength, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 1.5);
 
     osc.connect(gain);
@@ -156,7 +157,7 @@ export class CosmicAudioSynth {
     noiseFilter.frequency.setValueAtTime(1200, now);
 
     const noiseGain = this.ctx.createGain();
-    noiseGain.gain.setValueAtTime(0.2, now);
+    noiseGain.gain.setValueAtTime(0.2 * strength, now);
     noiseGain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
 
     whiteNoise.connect(noiseFilter);

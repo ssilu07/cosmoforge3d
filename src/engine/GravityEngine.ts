@@ -8,11 +8,23 @@ import {
   ConicOrbitElements,
   DeltaVDirection,
   HabitabilityAssessment,
+  ImpactDetails,
   Vector2D,
 } from '../types';
 
 /** Moon radius relative to its parent. Kept small so several moons can share a planet without scattering each other. */
 const MOON_SCALE = 0.02;
+
+/** How much a fully molten surface adds to a body's temperature (K). */
+const MOLTEN_HEAT_KELVIN = 2200;
+
+/** Seconds of simulated time for impact heat to drop to about a third. */
+const COOLING_SECONDS = 11;
+
+/** Temperature including what is left of any impact heat. */
+export function surfaceTemperature(body: CelestialBodyData): number {
+  return body.temperature + (body.impactHeat ?? 0) * MOLTEN_HEAT_KELVIN;
+}
 
 export class GravityEngine {
   public G: number = 1.0;
@@ -363,7 +375,7 @@ export class GravityEngine {
    */
   public resolveCollisions(
     bodies: CelestialBodyData[],
-    onCollision?: (primary: CelestialBodyData, secondary: CelestialBodyData, vMerged: Vector2D) => void
+    onCollision?: (primary: CelestialBodyData, secondary: CelestialBodyData, impact: ImpactDetails) => void
   ): void {
     const n = bodies.length;
 
@@ -390,6 +402,11 @@ export class GravityEngine {
             y: (primary.mass * primary.velocity.y + secondary.mass * secondary.velocity.y) / totalM,
           };
 
+          const impact: ImpactDetails = {
+            angle: Math.atan2(secondary.position.y - primary.position.y, secondary.position.x - primary.position.x),
+            heat: this.calculateImpactHeat(primary, secondary),
+          };
+
           // Merged radius scales by volume
           primary.radius = Math.cbrt(Math.pow(primary.radius, 3) + Math.pow(secondary.radius, 3));
           primary.mass = totalM;
@@ -397,9 +414,43 @@ export class GravityEngine {
 
           secondary.isDestroyed = true;
 
-          onCollision?.(primary, secondary, vMerged);
+          // Nothing that falls into a black hole can warm it
+          if (primary.type !== 'black_hole') {
+            const remaining = primary.impactHeat ?? 0;
+            if (impact.heat >= remaining) {
+              primary.impactAngle = impact.angle;
+              primary.impactSpin = primary.spinAngle;
+            }
+            primary.impactHeat = Math.min(1, remaining + impact.heat);
+          }
+
+          onCollision?.(primary, secondary, impact);
         }
       }
+    }
+  }
+
+  /**
+   * How strongly a collision heats the merged body, from 0 to 1: the kinetic energy lost in the
+   * crash compared with the energy holding the body together. The cube root keeps small hits visible.
+   */
+  public calculateImpactHeat(primary: CelestialBodyData, secondary: CelestialBodyData): number {
+    const totalM = primary.mass + secondary.mass;
+    if (totalM <= 0) return 0;
+    const dvx = primary.velocity.x - secondary.velocity.x;
+    const dvy = primary.velocity.y - secondary.velocity.y;
+    const lostEnergy = (0.5 * primary.mass * secondary.mass * (dvx * dvx + dvy * dvy)) / totalM;
+    const bindingEnergy = (0.6 * this.G * totalM * totalM) / Math.max(primary.radius, 0.1);
+    return Math.min(1, Math.cbrt(lostEnergy / bindingEnergy));
+  }
+
+  /** Lets impact heat radiate away; `dt` is simulated seconds. */
+  public coolImpacts(bodies: CelestialBodyData[], dt: number): void {
+    const keep = Math.exp(-Math.max(0, dt) / COOLING_SECONDS);
+    for (const body of bodies) {
+      if (!body.impactHeat) continue;
+      const heat = body.impactHeat * keep;
+      body.impactHeat = heat < 0.004 ? 0 : heat;
     }
   }
 
@@ -436,7 +487,7 @@ export class GravityEngine {
         const dy = moon.position.y - primary.position.y;
         const dist = Math.sqrt(dx * dx + dy * dy);
 
-        if (dist < dRoche && dist > primary.radius) {
+        if (dist < dRoche && dist > primary.radius && !this.isHeadedForImpact(primary, moon)) {
           moon.isDestroyed = true;
           // Spawn ring on primary
           primary.rings = {
@@ -448,6 +499,27 @@ export class GravityEngine {
         }
       }
     }
+  }
+
+  /**
+   * True for a body that will strike `primary` before tides have time to pull it apart: an asteroid
+   * on a collision course, or a moon thrown in faster than escape speed. Orbiting moons still break up.
+   */
+  private isHeadedForImpact(primary: CelestialBodyData, body: CelestialBodyData): boolean {
+    const rx = body.position.x - primary.position.x;
+    const ry = body.position.y - primary.position.y;
+    const vx = body.velocity.x - primary.velocity.x;
+    const vy = body.velocity.y - primary.velocity.y;
+    if (rx * vx + ry * vy >= 0) return false;
+
+    const mu = this.G * (primary.mass + body.mass);
+    const energy = (vx * vx + vy * vy) / 2 - mu / Math.hypot(rx, ry);
+    if (body.type !== 'asteroid' && energy < 0) return false;
+
+    const spin = rx * vy - ry * vx;
+    const eccentricity = Math.sqrt(Math.max(0, 1 + (2 * energy * spin * spin) / (mu * mu)));
+    const closestApproach = (spin * spin) / (mu * (1 + eccentricity));
+    return closestApproach < primary.radius + body.radius;
   }
 
   /**
@@ -616,7 +688,7 @@ export class GravityEngine {
     body: CelestialBodyData,
     allBodies: CelestialBodyData[]
   ): HabitabilityAssessment {
-    const tempKelvin = body.temperature;
+    const tempKelvin = surfaceTemperature(body);
     const tempCelsius = tempKelvin - 273.15;
 
     if (body.type === 'spacecraft') {

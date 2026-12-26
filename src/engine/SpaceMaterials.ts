@@ -13,15 +13,71 @@ const OUTPUT_CHUNKS = /* glsl */ `
   #include <colorspace_fragment>
 `;
 
+/** Impact heat of one body, shared between its data and its surface shader. */
+export interface HeatUniforms {
+  /** 0 (cold) to 1 (fully molten) */
+  uHeat: { value: number };
+  /** Direction of the impact point, fixed to the turning surface */
+  uImpactDir: { value: THREE.Vector3 };
+  /** 1 for rock, which cracks into glowing seams; 0 for gas, which glows smoothly */
+  uCrust: { value: number };
+}
+
+export function createHeatUniforms(isRocky: boolean): HeatUniforms {
+  return {
+    uHeat: { value: 0 },
+    uImpactDir: { value: new THREE.Vector3(1, 0, 0) },
+    uCrust: { value: isRocky ? 1 : 0 },
+  };
+}
+
+/** Heat at a point on the surface: strongest at the impact, reaching everywhere when `uHeat` is high. */
+const HEAT_LEVEL_CHUNK = /* glsl */ `
+  uniform float uHeat;
+  uniform vec3 uImpactDir;
+  varying vec3 vSurface;
+  float heatLevel() {
+    float away = acos(clamp(dot(normalize(vSurface), uImpactDir), -1.0, 1.0)) / (0.2 + 2.0 * uHeat * uHeat);
+    return clamp(uHeat * uHeat * uHeat + sqrt(uHeat) * exp(-away * away), 0.0, 1.0);
+  }
+`;
+
+const HEAT_NOISE_CHUNK = /* glsl */ `
+  uniform float uCrust;
+  float heatHash(vec3 p) {
+    p = fract(p * 0.3183 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+  }
+  float heatNoise(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(mix(heatHash(i), heatHash(i + vec3(1, 0, 0)), f.x),
+          mix(heatHash(i + vec3(0, 1, 0)), heatHash(i + vec3(1, 1, 0)), f.x), f.y),
+      mix(mix(heatHash(i + vec3(0, 0, 1)), heatHash(i + vec3(1, 0, 1)), f.x),
+          mix(heatHash(i + vec3(0, 1, 1)), heatHash(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+  }
+`;
+
 /**
  * Extends a lit planet material: night-side emissive (city lights) fades out in daylight,
- * and bodies with air get a sunlit haze towards the limb.
+ * bodies with air get a sunlit haze towards the limb, and impacts leave a molten, slowly cooling surface.
  */
-export function applyPlanetShading(material: THREE.MeshStandardMaterial, haze: THREE.Color | null): void {
+export function applyPlanetShading(
+  material: THREE.MeshStandardMaterial,
+  haze: THREE.Color | null,
+  heat: HeatUniforms
+): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uHaze = { value: haze ?? new THREE.Color(0, 0, 0) };
+    Object.assign(shader.uniforms, heat);
+    shader.vertexShader = shader.vertexShader
+      .replace('void main() {', 'varying vec3 vSurface;\nvoid main() {')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvSurface = position;');
     shader.fragmentShader = shader.fragmentShader
-      .replace('void main() {', 'uniform vec3 uHaze;\nvoid main() {')
+      .replace('void main() {', `uniform vec3 uHaze;\n${HEAT_LEVEL_CHUNK}${HEAT_NOISE_CHUNK}\nvoid main() {`)
       .replace(
         '#include <lights_fragment_end>',
         /* glsl */ `#include <lights_fragment_end>
@@ -29,7 +85,23 @@ export function applyPlanetShading(material: THREE.MeshStandardMaterial, haze: T
         float dayLight = max(dayColor.r, max(dayColor.g, dayColor.b));
         totalEmissiveRadiance *= 1.0 - smoothstep(0.01, 0.16, dayLight);
         float limb = 1.0 - clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
-        totalEmissiveRadiance += uHaze * pow(limb, 2.6) * min(dayLight, 1.0);`
+        totalEmissiveRadiance += uHaze * pow(limb, 2.6) * min(dayLight, 1.0);
+        if (uHeat > 0.0) {
+          float level = heatLevel();
+          vec3 p = normalize(vSurface);
+          float broad = heatNoise(p * 5.0) * 0.65 + heatNoise(p * 11.0) * 0.35;
+          float seams = 1.0 - abs(2.0 * heatNoise(p * 9.0 + broad * 3.0) - 1.0);
+          float cracked = clamp(level * (0.55 + 0.6 * broad) + pow(seams, 5.0) * level * 0.7, 0.0, 1.0);
+          // Cooler crust floats on the melt and closes over it as the body cools
+          float melt = mix(level, cracked * smoothstep(0.0, 0.35, level + pow(seams, 5.0) * 0.5 - broad * 0.35), uCrust);
+          vec3 ember = mix(vec3(0.3, 0.012, 0.0), vec3(1.0, 0.2, 0.02), smoothstep(0.05, 0.5, melt));
+          ember = mix(ember, vec3(1.0, 0.5, 0.12), smoothstep(0.55, 1.0, melt));
+          float scorch = 1.0 - 0.8 * smoothstep(0.0, 0.6, level);
+          reflectedLight.directDiffuse *= scorch;
+          reflectedLight.indirectDiffuse *= scorch;
+          reflectedLight.directSpecular *= 1.0 - smoothstep(0.0, 0.3, level);
+          totalEmissiveRadiance = totalEmissiveRadiance * scorch + ember * melt * mix(1.0, 0.55 + 0.75 * broad, uCrust) * 1.3;
+        }`
       );
   };
   material.customProgramCacheKey = () => 'cosmoforge-planet';
@@ -111,19 +183,28 @@ export function createRingMaterial(map: THREE.Texture, tint: THREE.Color, sun: S
 }
 
 /** Star surface with slowly churning granulation and natural limb darkening. */
-export function createStarMaterial(map: THREE.Texture, time: { value: number }, isBlue: boolean): THREE.ShaderMaterial {
+export function createStarMaterial(
+  map: THREE.Texture,
+  time: { value: number },
+  isBlue: boolean,
+  heat: HeatUniforms
+): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: map },
       uTime: time,
       uEdge: { value: isBlue ? new THREE.Color(0.25, 0.45, 1.0) : new THREE.Color(1.0, 0.3, 0.05) },
+      uHeat: heat.uHeat,
+      uImpactDir: heat.uImpactDir,
     },
     vertexShader: /* glsl */ `
+      varying vec3 vSurface;
       varying vec2 vUv;
       varying vec3 vN;
       varying vec3 vView;
       void main() {
         vUv = uv;
+        vSurface = position;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         vN = normalize(normalMatrix * normal);
         vView = normalize(-mv.xyz);
@@ -131,6 +212,7 @@ export function createStarMaterial(map: THREE.Texture, time: { value: number }, 
       }
     `,
     fragmentShader: /* glsl */ `
+      ${HEAT_LEVEL_CHUNK}
       uniform sampler2D uMap;
       uniform float uTime;
       uniform vec3 uEdge;
@@ -144,6 +226,7 @@ export function createStarMaterial(map: THREE.Texture, time: { value: number }, 
         vec3 surface = mix(a, b, 0.5 + 0.5 * sin(uTime * 0.6));
         float mu = clamp(dot(normalize(vN), normalize(vView)), 0.0, 1.0);
         vec3 col = surface * mix(uEdge, vec3(1.0), pow(mu, 0.55)) * (0.55 + 0.75 * mu);
+        if (uHeat > 0.0) col += vec3(1.0, 0.9, 0.75) * heatLevel() * 0.9;
         gl_FragColor = vec4(col * 1.35, 1.0);
         ${OUTPUT_CHUNKS}
       }
