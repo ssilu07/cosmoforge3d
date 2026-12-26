@@ -689,6 +689,18 @@ export const App: React.FC = () => {
         color = '#cbd5e1';
         temp = 220;
         break;
+      case 'comet':
+        mass = 0.001;
+        radius = 0.4;
+        color = '#a5f3fc';
+        temp = 120;
+        break;
+      case 'dwarf_planet':
+        mass = 0.0022;
+        radius = 0.55;
+        color = '#d6b08c';
+        temp = 45;
+        break;
       case 'spacecraft':
         mass = 0.0005;
         radius = 0.6;
@@ -714,6 +726,19 @@ export const App: React.FC = () => {
         color = '#f59e0b';
         temp = 5778;
         fuel = 1.0;
+        break;
+      case 'red_dwarf':
+        mass = 300.0;
+        radius = 3.4;
+        color = '#f8572f';
+        temp = 3200;
+        fuel = 1.0;
+        break;
+      case 'white_dwarf':
+        mass = 600.0;
+        radius = 1.3;
+        color = '#dbeafe';
+        temp = 12000;
         break;
       case 'hypergiant':
         mass = 25000.0;

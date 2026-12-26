@@ -8,11 +8,15 @@ import { BodyType, CelestialBodyData, SharedUniverseState, WorkbenchMode } from 
 
 const VALID_BODY_TYPES = new Set<BodyType>([
   'asteroid',
+  'comet',
   'moon',
+  'dwarf_planet',
   'spacecraft',
   'terrestrial',
   'gas_giant',
+  'red_dwarf',
   'star',
+  'white_dwarf',
   'hypergiant',
   'pulsar',
   'black_hole',

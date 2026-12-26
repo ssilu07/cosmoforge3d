@@ -389,6 +389,7 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({
           {onSpawnMoon &&
             selectedBody.type !== 'moon' &&
             selectedBody.type !== 'asteroid' &&
+            selectedBody.type !== 'comet' &&
             selectedBody.type !== 'spacecraft' && (
               <button
                 type="button"

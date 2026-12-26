@@ -16,7 +16,7 @@ export interface PlanetTextureBundle {
 }
 
 type RGB = [number, number, number];
-type Surface = 'earth' | 'ocean_world' | 'mars' | 'venus' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'star' | 'moon' | 'mercury' | 'rock';
+type Surface = 'earth' | 'ocean_world' | 'mars' | 'venus' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'star' | 'moon' | 'mercury' | 'dwarf' | 'ice' | 'rock';
 
 const textureCache = new Map<string, PlanetTextureBundle>();
 const singleCache = new Map<string, THREE.CanvasTexture>();
@@ -416,8 +416,25 @@ function paintIceGiant(w: number, h: number, neptune: boolean, detail: number): 
   return { map: color.toTexture(true) };
 }
 
-function paintStar(w: number, h: number, blue: boolean, detail: number): PlanetTextureBundle {
-  const color = new Layer(w, h, blue ? '#8fb8ff' : '#f59a34');
+export type StarHue = 'yellow' | 'blue' | 'red' | 'white';
+
+export function starHue(type: BodyType, baseColor: string): StarHue {
+  if (type === 'red_dwarf') return 'red';
+  if (type === 'white_dwarf') return 'white';
+  return type === 'hypergiant' || baseColor === '#3b82f6' ? 'blue' : 'yellow';
+}
+
+/** Dark, middle and bright surface colours. */
+const STAR_RAMPS: Record<StarHue, [RGB, RGB, RGB]> = {
+  yellow: [[150, 38, 4], [246, 128, 22], [255, 226, 138]],
+  blue: [[36, 76, 190], [110, 168, 255], [226, 240, 255]],
+  red: [[84, 10, 2], [206, 52, 14], [255, 138, 62]],
+  white: [[150, 186, 240], [208, 226, 255], [255, 255, 255]],
+};
+
+function paintStar(w: number, h: number, hue: StarHue, detail: number): PlanetTextureBundle {
+  const [dark, middle, bright] = STAR_RAMPS[hue];
+  const color = new Layer(w, h, `rgb(${middle.join(',')})`);
   paintSphere(w, h, [color], (i, x, y, z, _lon, lat) => {
     const cells = fbm(x * 26 + 3, y * 26 + 6, z * 26 + 9, 3);
     const broad = fbm(x * 3 + 13, y * 3 + 1, z * 3 + 7, detail);
@@ -426,14 +443,8 @@ function paintStar(w: number, h: number, blue: boolean, detail: number): PlanetT
     // Sunspot groups live in two mid-latitude belts
     const belt = smoothstep(22, 8, Math.abs(Math.abs(lat) - 18));
     const spot = smoothstep(0.7, 0.8, fbm(x * 8 + 50, y * 8 + 50, z * 8 + 50, 3)) * belt;
-    heat *= 1 - spot * 0.85;
-    const rgb: RGB = blue
-      ? heat < 0.5
-        ? blend([36, 76, 190], [110, 168, 255], heat * 2)
-        : blend([110, 168, 255], [226, 240, 255], heat * 2 - 1)
-      : heat < 0.5
-      ? blend([150, 38, 4], [246, 128, 22], heat * 2)
-      : blend([246, 128, 22], [255, 226, 138], heat * 2 - 1);
+    if (hue !== 'white') heat *= 1 - spot * 0.85;
+    const rgb: RGB = heat < 0.5 ? blend(dark, middle, heat * 2) : blend(middle, bright, heat * 2 - 1);
     color.set(i, rgb[0], rgb[1], rgb[2]);
   });
   return { map: color.toTexture(true) };
@@ -444,7 +455,7 @@ const LUNAR_MARIA = [
   [-40, 10, 16, 20], [-24, -10, 12, 9], [-38, -24, 6, 6], [-15, -21, 10, 7], [0, 56, 32, 4],
 ];
 
-function paintCratered(w: number, h: number, kind: 'moon' | 'mercury' | 'rock', tint: RGB, detail: number): PlanetTextureBundle {
+function paintCratered(w: number, h: number, kind: 'moon' | 'mercury' | 'rock' | 'dwarf', tint: RGB, detail: number): PlanetTextureBundle {
   const color = new Layer(w, h, '#8a857c');
   const bump = new Layer(w, h, '#808080');
 
@@ -482,8 +493,19 @@ function paintCratered(w: number, h: number, kind: 'moon' | 'mercury' | 'rock', 
         albedo += Math.max(0, 0.2 * (1 - Math.sqrt(2 - 2 * dot) / 0.52)) * smoothstep(0.35, 0.8, streak);
       }
     }
+    let rgb: RGB = tint;
+    if (kind === 'dwarf') {
+      // Reddish tar near the equator and a bright, smooth nitrogen plain, as on Pluto
+      rgb = blend(rgb, [150, 84, 58], smoothstep(0.42, 0.62, fbm(x * 2 + 9, y * 5 + 9, z * 2 + 9, 3)) * smoothstep(50, 12, Math.abs(lat)));
+      const dx = (lon - 20) / 34;
+      const dy = (lat - 12) / 26;
+      const plain = smoothstep(1.1, 0.8, Math.hypot(dx, dy - Math.abs(dx) * 0.55) + (rough - 0.5) * 0.3);
+      rgb = blend(rgb, [255, 246, 228], plain);
+      albedo += (0.92 - albedo) * plain;
+      height += (0.45 - height) * plain;
+    }
     const shade = clamp01(albedo);
-    color.set(i, tint[0] * shade, tint[1] * shade, tint[2] * shade);
+    color.set(i, rgb[0] * shade, rgb[1] * shade, rgb[2] * shade);
     bump.grey(i, clamp01(height));
   });
   return { map: color.toTexture(true), bumpMap: bump.toTexture(false) };
@@ -492,7 +514,9 @@ function paintCratered(w: number, h: number, kind: 'moon' | 'mercury' | 'rock', 
 // --- Public API --------------------------------------------------------------
 
 function classify(id: string, type: BodyType, baseColor: string): Surface {
-  if (type === 'star' || type === 'hypergiant') return 'star';
+  if (type === 'star' || type === 'hypergiant' || type === 'red_dwarf' || type === 'white_dwarf') return 'star';
+  if (type === 'dwarf_planet') return 'dwarf';
+  if (type === 'comet') return 'ice';
   if (type === 'gas_giant' && id === 'uranus') return 'uranus';
   if (type === 'gas_giant' && id === 'neptune') return 'neptune';
   if (type === 'gas_giant') return id.includes('saturn') || baseColor === '#fde047' ? 'saturn' : 'jupiter';
@@ -511,8 +535,8 @@ function classify(id: string, type: BodyType, baseColor: string): Surface {
 export function getPlanetTextures(id: string, type: BodyType, baseColor: string): PlanetTextureBundle {
   const mobile = isMobileViewport();
   const surface = classify(id.toLowerCase(), type, baseColor);
-  const isBlueStar = type === 'hypergiant' || baseColor === '#3b82f6';
-  const key = `${type === 'spacecraft' ? `craft_${baseColor}` : surface}_${isBlueStar}_${mobile}`;
+  const hue = starHue(type, baseColor);
+  const key = `${type === 'spacecraft' ? `craft_${baseColor}` : surface}_${hue}_${mobile}`;
 
   const cached = textureCache.get(key);
   if (cached) return cached;
@@ -549,13 +573,19 @@ export function getPlanetTextures(id: string, type: BodyType, baseColor: string)
         bundle = paintIceGiant(w, h, surface === 'neptune', detail);
         break;
       case 'star':
-        bundle = paintStar(w, h, isBlueStar, detail);
+        bundle = paintStar(w, h, hue, detail);
         break;
       case 'moon':
         bundle = paintCratered(w, h, 'moon', [232, 228, 220], detail);
         break;
       case 'mercury':
         bundle = paintCratered(w, h, 'mercury', [206, 188, 168], detail);
+        break;
+      case 'dwarf':
+        bundle = paintCratered(w, h, 'dwarf', [226, 196, 164], detail);
+        break;
+      case 'ice':
+        bundle = paintCratered(w, h, 'rock', [176, 200, 212], detail);
         break;
       default:
         bundle = paintCratered(w, h, 'rock', [164, 146, 126], detail);

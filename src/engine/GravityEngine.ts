@@ -26,6 +26,13 @@ export function surfaceTemperature(body: CelestialBodyData): number {
   return body.temperature + (body.impactHeat ?? 0) * MOLTEN_HEAT_KELVIN;
 }
 
+/** Stars that light and warm the worlds around them. */
+export function isShiningStar(body: CelestialBodyData): boolean {
+  return (
+    body.type === 'star' || body.type === 'hypergiant' || body.type === 'red_dwarf' || body.type === 'white_dwarf'
+  );
+}
+
 export class GravityEngine {
   public G: number = 1.0;
   public softening: number = 0.05; // Plummer epsilon
@@ -613,7 +620,7 @@ export class GravityEngine {
         y: parent.velocity.y + Math.cos(angle) * speed,
       },
       trail: [],
-      temperature: parent.type === 'star' || parent.type === 'hypergiant' ? 250 : parent.temperature,
+      temperature: isShiningStar(parent) ? 250 : parent.temperature,
       coreFuel: 0,
       spinAngle: 0,
       spinSpeed: 0.35,
@@ -628,7 +635,9 @@ export class GravityEngine {
   public computeHabitableZone(star: CelestialBodyData): { lumRel: number; inner: number; outer: number } {
     const radRatio = Math.max(0.4, Math.min(2.2, star.radius / 9.5));
     const tempRatio = Math.max(0.35, Math.min(2.5, star.temperature / 5778.0));
-    const lumRel = Math.pow(radRatio, 1.5) * Math.pow(tempRatio, 2.2);
+    // A white dwarf is hot but no bigger than a planet, so it gives off very little light in total
+    const sizeDimming = star.type === 'white_dwarf' ? 0.03 : 1;
+    const lumRel = Math.pow(radRatio, 1.5) * Math.pow(tempRatio, 2.2) * sizeDimming;
     const sqrtLum = Math.sqrt(lumRel);
     return {
       lumRel,
@@ -646,7 +655,7 @@ export class GravityEngine {
     let hasStar = false;
     for (let i = 0; i < n; i++) {
       const b = bodies[i];
-      if (!b.isDestroyed && (b.type === 'star' || b.type === 'hypergiant')) {
+      if (!b.isDestroyed && isShiningStar(b)) {
         hasStar = true;
         break;
       }
@@ -660,6 +669,8 @@ export class GravityEngine {
         (body.type !== 'terrestrial' &&
           body.type !== 'gas_giant' &&
           body.type !== 'moon' &&
+          body.type !== 'dwarf_planet' &&
+          body.type !== 'comet' &&
           body.type !== 'asteroid')
       ) {
         continue;
@@ -668,7 +679,7 @@ export class GravityEngine {
       let flux = 0;
       for (let j = 0; j < n; j++) {
         const star = bodies[j];
-        if (star.isDestroyed || (star.type !== 'star' && star.type !== 'hypergiant')) continue;
+        if (star.isDestroyed || !isShiningStar(star)) continue;
         const { lumRel } = this.computeHabitableZone(star);
         const dx = body.position.x - star.position.x;
         const dy = body.position.y - star.position.y;
@@ -705,8 +716,7 @@ export class GravityEngine {
     }
 
     if (
-      body.type === 'star' ||
-      body.type === 'hypergiant' ||
+      isShiningStar(body) ||
       body.type === 'pulsar' ||
       body.type === 'black_hole'
     ) {
@@ -723,7 +733,7 @@ export class GravityEngine {
     }
 
     const stars = allBodies.filter(
-      (b) => !b.isDestroyed && (b.type === 'star' || b.type === 'hypergiant')
+      (b) => !b.isDestroyed && isShiningStar(b)
     );
 
     let nearestStar: CelestialBodyData | null = null;
@@ -764,8 +774,11 @@ export class GravityEngine {
     }
 
     // Mass/atmosphere retention bonus (terrestrial ideal 0.3..15 M_earth)
+    const isAirless = body.type === 'asteroid' || body.type === 'comet' || body.type === 'dwarf_planet';
     const massFactor =
-      body.type === 'moon' || body.type === 'asteroid'
+      isAirless
+        ? 0.25
+        : body.type === 'moon'
         ? 0.72
         : body.mass >= 0.3 && body.mass <= 20
         ? 1.0
@@ -783,6 +796,9 @@ export class GravityEngine {
     } else if (tempKelvin < 260) {
       status = 'Frozen';
       label = tempKelvin < 150 ? 'Deep-frozen world' : 'Water would freeze';
+    } else if (isAirless) {
+      status = 'No Air';
+      label = 'Too small to hold on to air';
     } else if (body.type === 'moon') {
       label = 'A mild moon, like Earth in temperature';
     }

@@ -128,6 +128,35 @@ export const Icon3D: React.FC<Icon3DProps> = React.memo(({
         ctx.fill();
 
         ctx.restore();
+      } else if (type === 'comet') {
+        // Icy core with two tails streaming away to the upper right
+        ctx.save();
+        ctx.translate(cx - r * 0.75, cy + r * 0.7);
+        ctx.rotate(-Math.PI / 4);
+        const drawTail = (spread: number, length: number, bend: number, tint: string) => {
+          const tail = ctx.createLinearGradient(0, 0, length, 0);
+          tail.addColorStop(0, tint + 'cc');
+          tail.addColorStop(1, tint + '00');
+          ctx.fillStyle = tail;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 0.28);
+          ctx.quadraticCurveTo(length * 0.5, bend - spread * 0.4, length, bend - spread);
+          ctx.lineTo(length, bend + spread);
+          ctx.quadraticCurveTo(length * 0.5, bend + spread * 0.4, 0, r * 0.28);
+          ctx.fill();
+        };
+        const sway = Math.sin(angle) * 1.5;
+        drawTail(r * 0.42, r * 2.5, r * 0.45 + sway, '#fde68a');
+        drawTail(r * 0.16, r * 2.8, -r * 0.1 + sway * 0.4, '#7dd3fc');
+        const core = ctx.createRadialGradient(0, 0, 1, 0, 0, r * 0.5);
+        core.addColorStop(0, '#ffffff');
+        core.addColorStop(0.45, color);
+        core.addColorStop(1, color + '00');
+        ctx.fillStyle = core;
+        ctx.beginPath();
+        ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
       } else if (type === 'pulsar') {
         // Relativistic synchrotron radiation beam
         ctx.save();

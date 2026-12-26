@@ -81,11 +81,15 @@ function subscribe(notify: () => void): () => void {
 
 export const BODY_TYPE_NAMES: Record<BodyType, string> = {
   asteroid: 'Asteroid',
+  comet: 'Comet',
   moon: 'Moon',
+  dwarf_planet: 'Dwarf Planet',
   spacecraft: 'Space Probe',
   terrestrial: 'Earth-like',
   gas_giant: 'Gas Giant',
+  red_dwarf: 'Red Dwarf',
   star: 'Yellow Sun',
+  white_dwarf: 'White Dwarf',
   hypergiant: 'Hypergiant',
   pulsar: 'Pulsar',
   black_hole: 'Black Hole',

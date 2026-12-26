@@ -186,14 +186,14 @@ export function createRingMaterial(map: THREE.Texture, tint: THREE.Color, sun: S
 export function createStarMaterial(
   map: THREE.Texture,
   time: { value: number },
-  isBlue: boolean,
+  edge: THREE.Color,
   heat: HeatUniforms
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: map },
       uTime: time,
-      uEdge: { value: isBlue ? new THREE.Color(0.25, 0.45, 1.0) : new THREE.Color(1.0, 0.3, 0.05) },
+      uEdge: { value: edge },
       uHeat: heat.uHeat,
       uImpactDir: heat.uImpactDir,
     },
@@ -318,6 +318,41 @@ export function createBeamMaterial(color: THREE.Color): THREE.ShaderMaterial {
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+}
+
+export interface CometTails {
+  group: THREE.Group;
+  /** `activity` (0 to 1) is how strongly sunlight boils the ice; directions are in world space. */
+  update: (awayFromSun: THREE.Vector3, motion: THREE.Vector3, activity: number) => void;
+}
+
+/** A straight blue gas tail blown directly away from the star, and a wide dusty one that trails behind. */
+export function createCometTails(): CometTails {
+  const group = new THREE.Group();
+  const createTail = (radius: number, color: THREE.Color) => {
+    const geo = new THREE.ConeGeometry(radius, 1, 24, 1, true);
+    geo.translate(0, -0.5, 0); // Narrow end at the comet
+    const mesh = new THREE.Mesh(geo, createBeamMaterial(color));
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    return mesh;
+  };
+  const gas = createTail(1, new THREE.Color(0.3, 0.65, 1.0));
+  const dust = createTail(2.4, new THREE.Color(1.0, 0.85, 0.62));
+  const down = new THREE.Vector3(0, -1, 0);
+  const dir = new THREE.Vector3();
+
+  return {
+    group,
+    update: (awayFromSun, motion, activity) => {
+      const width = 0.45 + 0.75 * activity;
+      gas.quaternion.setFromUnitVectors(down, awayFromSun);
+      gas.scale.set(width, 2 + 22 * activity, width);
+      dir.copy(awayFromSun).addScaledVector(motion, -0.35).normalize();
+      dust.quaternion.setFromUnitVectors(down, dir);
+      dust.scale.set(width, 1.5 + 13 * activity, width);
+    },
+  };
 }
 
 /** Flat ring in the XZ plane with uv.x running from the inner to the outer edge. */

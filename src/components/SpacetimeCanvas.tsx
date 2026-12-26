@@ -12,7 +12,7 @@
 import React, { useRef, useEffect, useState, useCallback, forwardRef, useImperativeHandle } from 'react';
 import * as THREE from 'three';
 import { CelestialBodyData, ImpactDetails, Vector2D } from '../types';
-import { GravityEngine } from '../engine/GravityEngine';
+import { GravityEngine, isShiningStar } from '../engine/GravityEngine';
 import { bodyName, useT } from '../i18n';
 import {
   getCoronaTexture,
@@ -21,14 +21,18 @@ import {
   getMilkyWayTexture,
   getPlanetaryRingTexture,
   getPlanetTextures,
+  starHue,
+  StarHue,
 } from '../engine/ProceduralPlanetTextures';
 import { createImpactEffect, ImpactEffect } from '../engine/ImpactEffects';
 import {
   applyPlanetShading,
+  CometTails,
   createAccretionDiskMaterial,
   createAsteroidGeometry,
   createAtmosphereMaterial,
   createBeamMaterial,
+  createCometTails,
   createHeatUniforms,
   createMilkyWay,
   createRadialRingGeometry,
@@ -114,7 +118,7 @@ function getAxialTilt(b: CelestialBodyData): number {
   if (id === 'neptune') return 0.49;
   if (id.includes('mars')) return 0.44;
   if (id.includes('earth')) return 0.41;
-  if (b.type === 'star' || b.type === 'hypergiant') return 0.13;
+  if (isShiningStar(b)) return 0.13;
   if (b.type === 'moon') return 0.1;
   return b.type === 'gas_giant' ? 0.466 : 0.35;
 }
@@ -139,6 +143,7 @@ interface BodyMeshRecord {
   heat: HeatUniforms;
   /** Halo around a body that is glowing hot, added on its first impact */
   heatGlow?: THREE.Sprite;
+  cometTails?: CometTails;
   clouds?: THREE.Mesh;
   atmosphere?: THREE.Mesh;
   /** Colour of the air when it is not glowing hot */
@@ -175,6 +180,14 @@ interface ActiveImpact {
   /** Reach of the flash light, from the size of what crashed */
   flashReach: number;
 }
+
+/** Limb, corona and light colours of each kind of star, and how brightly it lights the scene. */
+const STAR_LOOKS: Record<StarHue, { edge: [number, number, number]; corona: number; light: number; power: number }> = {
+  yellow: { edge: [1.0, 0.3, 0.05], corona: 0xffb566, light: 0xfff4e6, power: 5 },
+  blue: { edge: [0.25, 0.45, 1.0], corona: 0x8fb8ff, light: 0xc4d8ff, power: 5 },
+  red: { edge: [0.8, 0.1, 0.02], corona: 0xff6a3c, light: 0xffb08a, power: 3.6 },
+  white: { edge: [0.55, 0.75, 1.0], corona: 0xcfe2ff, light: 0xeaf2ff, power: 3 },
+};
 
 const AXIS_Y = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
@@ -297,6 +310,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     if (!isHero) return Math.max(0.5, b.radius);
     switch (b.type) {
       case 'star':
+      case 'red_dwarf':
       case 'hypergiant':
         return b.radius * 1.3;
       case 'black_hole':
@@ -308,8 +322,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       case 'spacecraft':
         return Math.max(1.25, b.radius * 2.4);
       case 'moon':
+      case 'dwarf_planet':
+      case 'comet':
       case 'asteroid':
         return Math.max(1.1, b.radius * 3.2);
+      case 'white_dwarf':
       case 'pulsar':
         return Math.max(1.8, b.radius * 2.2);
       default:
@@ -346,7 +363,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const portrait = window.innerHeight > window.innerWidth;
     cam.desiredDistance = Math.max(portrait ? 26 : 18, radius * (portrait ? 11 : 6.5));
     cam.desiredPitch = 0.42;
-    const star = bodiesRef.current.find((o) => !o.isDestroyed && (o.type === 'star' || o.type === 'hypergiant'));
+    const star = bodiesRef.current.find((o) => !o.isDestroyed && isShiningStar(o));
     if (!star || star.id === b.id) return;
     const sunward = Math.atan2(star.position.x - b.position.x, star.position.y - b.position.y) + 0.75;
     // Turn the short way round
@@ -927,14 +944,14 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       let coronaSprite: THREE.Sprite | undefined;
       let pointLight: THREE.PointLight | undefined;
 
-      if (b.type === 'star' || b.type === 'hypergiant') {
-        const isBlue = b.type === 'hypergiant' || b.color === '#3b82f6';
-        sphereMat = createStarMaterial(texBundle.map, shaderTime, isBlue, heat);
+      if (isShiningStar(b)) {
+        const look = STAR_LOOKS[starHue(b.type, b.color)];
+        sphereMat = createStarMaterial(texBundle.map, shaderTime, new THREE.Color(...look.edge), heat);
 
         // Glowing Solar Corona Sprite
         const spriteMat = new THREE.SpriteMaterial({
           map: getCoronaTexture(),
-          color: isBlue ? 0x8fb8ff : 0xffb566,
+          color: look.corona,
           transparent: true,
           opacity: 0.9,
           blending: THREE.AdditiveBlending,
@@ -946,8 +963,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
         // Real 3D PointLight illuminating all planets in the system
         pointLight = new THREE.PointLight(
-          isBlue ? 0xc4d8ff : 0xfff4e6,
-          5.0,
+          look.light,
+          look.power,
           0,
           0 // Zero decay so outer planets receive crisp directional sunlight
         );
@@ -979,7 +996,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         pointLight = new THREE.PointLight(0xffc48a, 2.8, 0, 0);
         group.add(pointLight);
       } else if (b.type === 'pulsar') {
-        sphereMat = createStarMaterial(texBundle.map, shaderTime, true, heat);
+        sphereMat = createStarMaterial(texBundle.map, shaderTime, new THREE.Color(...STAR_LOOKS.blue.edge), heat);
 
         // Bipolar Relativistic Synchrotron Radiation Cones
         const coneGeo = new THREE.ConeGeometry(0.9, 10.0, 24, 1, true);
@@ -1109,7 +1126,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         }
       }
 
-      const sphere = new THREE.Mesh(b.type === 'asteroid' ? asteroidGeo : sphereGeo, sphereMat);
+      const sphere = new THREE.Mesh(b.type === 'asteroid' || b.type === 'comet' ? asteroidGeo : sphereGeo, sphereMat);
       // Tilt is applied after spin, so the axis stays fixed in space while the planet turns
       sphere.rotation.order = 'ZYX';
       sphere.rotation.z = getAxialTilt(b);
@@ -1118,6 +1135,23 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         clouds.rotation.z = sphere.rotation.z;
       }
       group.add(sphere);
+
+      let cometTails: CometTails | undefined;
+      if (b.type === 'comet') {
+        cometTails = createCometTails();
+        group.add(cometTails.group);
+        // Coma: the hazy cloud around the icy core
+        coronaSprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({
+            map: glowTex,
+            color: 0xa8e6ff,
+            transparent: true,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          })
+        );
+        group.add(coronaSprite);
+      }
 
       // Orbit Trail 3D Line (pre-allocated Float32Array)
       const trailPositions = new Float32Array(MAX_TRAIL * 3);
@@ -1164,6 +1198,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         pulsarCone1,
         pulsarCone2,
         coronaSprite,
+        cometTails,
         pointLight,
         trailLine,
         trailPositions,
@@ -1221,6 +1256,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const gridColArr = gridGeo.attributes.color.array as Float32Array;
     const gridVertCount = gridGeo.attributes.position.count;
 
+    const tailAway = new THREE.Vector3();
+    const tailMotion = new THREE.Vector3();
+
     /** Shows how hot a body still is from its last impact: molten surface, halo, burnt-off clouds. */
     const syncImpactHeat = (rec: BodyMeshRecord, b: CelestialBodyData) => {
       const heat = b.impactHeat ?? 0;
@@ -1243,7 +1281,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           .copy(rec.airColor)
           .lerp(HOT_AIR, airHeat);
       }
-      if (b.type === 'star' || b.type === 'hypergiant' || b.type === 'pulsar') return;
+      if (isShiningStar(b) || b.type === 'pulsar') return;
       if (!rec.heatGlow) {
         rec.heatGlow = new THREE.Sprite(
           new THREE.SpriteMaterial({
@@ -1297,7 +1335,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       // Heaviest luminous body lights the scene; otherwise fall back to a distant sun
       let lightSource: CelestialBodyData | null = null;
       for (const b of currentBodies) {
-        if (b.isDestroyed || (b.type !== 'star' && b.type !== 'hypergiant' && b.type !== 'black_hole')) continue;
+        if (b.isDestroyed || (!isShiningStar(b) && b.type !== 'black_hole')) continue;
         if (!lightSource || b.mass > lightSource.mass) lightSource = b;
       }
       distantSun.intensity = lightSource ? 0 : 4.5;
@@ -1342,6 +1380,16 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         }
 
         syncImpactHeat(rec, b);
+
+        if (rec.cometTails && rec.coronaSprite) {
+          // Ice only starts to boil off near a star; far away the comet is nearly bare
+          const activity = 0.06 + 0.94 * THREE.MathUtils.smoothstep(b.temperature, 130, 380);
+          tailAway.copy(rec.sunDir).negate();
+          tailMotion.set(b.velocity.x, 0, b.velocity.y).normalize();
+          rec.cometTails.update(tailAway, tailMotion, activity);
+          rec.coronaSprite.scale.setScalar(2.6 + 3.4 * activity);
+          (rec.coronaSprite.material as THREE.SpriteMaterial).opacity = 0.3 + 0.5 * activity;
+        }
 
         // Attach or update 3D Planetary Rings (e.g., Saturn or newly Roche-shattered ring!)
         if (b.rings && !rec.lastRingState) {
@@ -1481,7 +1529,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       const activeStarIds = new Set<string>();
       if (showHzRef.current) {
         for (const b of currentBodies) {
-          if (b.isDestroyed || (b.type !== 'star' && b.type !== 'hypergiant')) continue;
+          if (b.isDestroyed || !isShiningStar(b)) continue;
           activeStarIds.add(b.id);
           const { inner, outer } = engine.computeHabitableZone(b);
           const existing = hzMeshes.get(b.id);

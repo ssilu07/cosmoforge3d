@@ -54,11 +54,15 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
     color: string;
   }[] = [
     { type: 'asteroid', sublabel: 'Tiny rock', color: '#94a3b8' },
+    { type: 'comet', sublabel: 'Ice with a tail', color: '#a5f3fc' },
     { type: 'moon', sublabel: 'Small and grey', color: '#cbd5e1' },
+    { type: 'dwarf_planet', sublabel: 'Icy, like Pluto', color: '#d6b08c' },
     { type: 'spacecraft', sublabel: 'Very light', color: '#fbbf24' },
     { type: 'terrestrial', sublabel: 'Rock and water', color: '#38bdf8' },
     { type: 'gas_giant', sublabel: 'Huge, with rings', color: '#fbbf24' },
+    { type: 'red_dwarf', sublabel: 'Small, cool star', color: '#f8572f' },
     { type: 'star', sublabel: 'Like our Sun', color: '#f59e0b' },
+    { type: 'white_dwarf', sublabel: 'Tiny core of an old star', color: '#dbeafe' },
     { type: 'hypergiant', sublabel: 'Giant blue star', color: '#3b82f6' },
     { type: 'pulsar', sublabel: 'Spins very fast', color: '#00f0ff' },
     { type: 'black_hole', sublabel: 'Pulls the hardest', color: '#8b5cf6' },

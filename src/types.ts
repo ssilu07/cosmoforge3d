@@ -6,11 +6,15 @@ import type { Message } from './i18n';
 
 export type BodyType =
   | 'asteroid'
+  | 'comet'
   | 'moon'
+  | 'dwarf_planet'
   | 'spacecraft'
   | 'terrestrial'
   | 'gas_giant'
+  | 'red_dwarf'
   | 'star'
+  | 'white_dwarf'
   | 'hypergiant'
   | 'pulsar'
   | 'black_hole';
@@ -63,7 +67,7 @@ export type DeltaVDirection = 'prograde' | 'retrograde' | 'radial_out' | 'radial
 
 export interface HabitabilityAssessment {
   score: number;
-  status: 'Habitable' | 'Too Hot' | 'Frozen' | 'No Surface' | 'Exotic' | 'Spacecraft';
+  status: 'Habitable' | 'Too Hot' | 'Frozen' | 'No Surface' | 'No Air' | 'Exotic' | 'Spacecraft';
   label: string;
   tempKelvin: number;
   tempCelsius: number;
