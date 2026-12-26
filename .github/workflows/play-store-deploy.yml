@@ -7,12 +7,12 @@ on:
         description: "Google Play release track"
         required: true
         type: choice
-        default: production
+        default: internal
         options:
-          - production
           - internal
           - alpha
           - beta
+          - production
       release_status:
         description: "Release status on Google Play"
         required: true
@@ -101,6 +101,9 @@ jobs:
       - name: Install npm dependencies
         run: npm ci
 
+      - name: Run web tests
+        run: npm test
+
       - name: Build web app
         run: npm run build
 
@@ -165,7 +168,8 @@ jobs:
           serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
           packageName: com.royals.cosmoforge
           releaseFiles: android/app/build/outputs/bundle/release/app-release.aab
-          track: ${{ inputs.track || 'production' }}
+          # Pushes and tags only reach internal testers; production is a manual run of this workflow
+          track: ${{ inputs.track || 'internal' }}
           status: ${{ inputs.release_status || 'completed' }}
 
       - name: Cleanup keystore file

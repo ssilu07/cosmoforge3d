@@ -29,6 +29,9 @@ import com.google.android.gms.ads.interstitial.InterstitialAd;
 import com.google.android.gms.ads.interstitial.InterstitialAdLoadCallback;
 import com.google.android.gms.ads.rewarded.RewardedAd;
 import com.google.android.gms.ads.rewarded.RewardedAdLoadCallback;
+import com.google.android.ump.ConsentInformation;
+import com.google.android.ump.ConsentRequestParameters;
+import com.google.android.ump.UserMessagingPlatform;
 
 /**
  * Native Capacitor plugin for Google AdMob (Banner, Interstitial, Rewarded).
@@ -54,6 +57,7 @@ public class AdMobPlugin extends Plugin {
     private String lastInterstitialUnitId;
     private String lastRewardedUnitId;
     private boolean isInitialized = false;
+    private ConsentInformation consentInformation;
 
     @PluginMethod
     public void initialize(PluginCall call) {
@@ -67,18 +71,78 @@ public class AdMobPlugin extends Plugin {
         lastRewardedUnitId = activity.getString(R.string.admob_rewarded_id);
 
         activity.runOnUiThread(() -> {
-            MobileAds.initialize(activity, initializationStatus -> {
-                isInitialized = true;
-                preloadInterstitial(lastInterstitialUnitId);
-                preloadRewarded(lastRewardedUnitId);
-                if (bannerView != null && bannerRequestedVisible && !bannerLoaded) {
-                    bannerView.loadAd(new AdRequest.Builder().build());
-                }
-                JSObject ret = new JSObject();
-                ret.put("initialized", true);
-                call.resolve(ret);
-            });
+            consentInformation = UserMessagingPlatform.getConsentInformation(activity);
+            consentInformation.requestConsentInfoUpdate(
+                activity,
+                new ConsentRequestParameters.Builder().build(),
+                // Shows Google's consent form only where the law asks for it (EEA, UK, Switzerland)
+                () -> UserMessagingPlatform.loadAndShowConsentFormIfRequired(
+                    activity,
+                    formError -> startAds(activity, call)
+                ),
+                // Offline or no form configured: canRequestAds() still reflects any earlier choice
+                requestError -> startAds(activity, call)
+            );
         });
+    }
+
+    private boolean canRequestAds() {
+        return consentInformation != null && consentInformation.canRequestAds();
+    }
+
+    private JSObject adsStatus() {
+        JSObject ret = new JSObject();
+        ret.put("initialized", isInitialized);
+        ret.put(
+            "privacyOptionsRequired",
+            consentInformation != null
+                && consentInformation.getPrivacyOptionsRequirementStatus()
+                    == ConsentInformation.PrivacyOptionsRequirementStatus.REQUIRED
+        );
+        return ret;
+    }
+
+    /** Starts the ads SDK once consent allows it, then answers the call. No ad is requested before this. */
+    private void startAds(Activity activity, PluginCall call) {
+        if (isInitialized || !canRequestAds()) {
+            call.resolve(adsStatus());
+            return;
+        }
+        MobileAds.initialize(activity, initializationStatus -> activity.runOnUiThread(() -> {
+            isInitialized = true;
+            preloadInterstitial(lastInterstitialUnitId);
+            preloadRewarded(lastRewardedUnitId);
+            if (bannerRequestedVisible) {
+                updateBannerVisibility();
+                loadBanner();
+            }
+            call.resolve(adsStatus());
+        }));
+    }
+
+    /** Lets people change their consent choice later, which Google requires where consent applies. */
+    @PluginMethod
+    public void showPrivacyOptions(PluginCall call) {
+        Activity activity = getActivity();
+        if (activity == null) {
+            call.reject("Activity not available");
+            return;
+        }
+        activity.runOnUiThread(() ->
+            UserMessagingPlatform.showPrivacyOptionsForm(activity, formError -> {
+                if (formError != null) {
+                    call.reject(formError.getMessage());
+                } else {
+                    startAds(activity, call);
+                }
+            })
+        );
+    }
+
+    private void loadBanner() {
+        if (bannerView != null && isInitialized && canRequestAds() && !bannerLoaded) {
+            bannerView.loadAd(new AdRequest.Builder().build());
+        }
     }
 
     private boolean isDebugBuild(Activity activity) {
@@ -195,7 +259,8 @@ public class AdMobPlugin extends Plugin {
         if (bannerContainer == null || hostLayout == null) {
             return;
         }
-        int targetVisibility = bannerRequestedVisible ? View.VISIBLE : View.GONE;
+        // Reserve no space while ads may not be requested yet
+        int targetVisibility = bannerRequestedVisible && isInitialized ? View.VISIBLE : View.GONE;
         if (bannerContainer.getVisibility() != targetVisibility) {
             bannerContainer.setVisibility(targetVisibility);
             ViewCompat.requestApplyInsets(hostLayout);
@@ -231,9 +296,7 @@ public class AdMobPlugin extends Plugin {
             if (bannerView != null) {
                 bannerView.setVisibility(View.VISIBLE);
                 updateBannerVisibility();
-                if (!bannerLoaded) {
-                    bannerView.loadAd(new AdRequest.Builder().build());
-                }
+                loadBanner();
                 JSObject ret = new JSObject();
                 ret.put("shown", true);
                 call.resolve(ret);
@@ -276,7 +339,7 @@ public class AdMobPlugin extends Plugin {
             // Show the dedicated non-overlapping container immediately so the WebView cleanly
             // reserves space and never gets obscured when the ad renders.
             updateBannerVisibility();
-            adView.loadAd(new AdRequest.Builder().build());
+            loadBanner();
 
             JSObject ret = new JSObject();
             ret.put("shown", true);
@@ -411,7 +474,7 @@ public class AdMobPlugin extends Plugin {
 
     private void preloadInterstitial(String adUnitId) {
         Activity activity = getActivity();
-        if (activity == null || !isInitialized || adUnitId == null) return;
+        if (activity == null || !isInitialized || !canRequestAds() || adUnitId == null) return;
 
         AdRequest request = new AdRequest.Builder().build();
         InterstitialAd.load(activity, adUnitId, request, new InterstitialAdLoadCallback() {
@@ -429,7 +492,7 @@ public class AdMobPlugin extends Plugin {
 
     private void preloadRewarded(String adUnitId) {
         Activity activity = getActivity();
-        if (activity == null || !isInitialized || adUnitId == null) return;
+        if (activity == null || !isInitialized || !canRequestAds() || adUnitId == null) return;
 
         AdRequest request = new AdRequest.Builder().build();
         RewardedAd.load(activity, adUnitId, request, new RewardedAdLoadCallback() {

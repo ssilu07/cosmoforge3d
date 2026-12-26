@@ -37,6 +37,8 @@ export const PaywallModal: React.FC = () => {
     purchaseProduct,
     restorePurchases,
     watchRewardedToUnlock,
+    adPrivacyOptionsRequired,
+    openAdPrivacyOptions,
   } = useMonetization();
 
   useEffect(() => {
@@ -219,6 +221,16 @@ export const PaywallModal: React.FC = () => {
             Lifetime or cancel monthly anytime
           </span>
         </div>
+        {adPrivacyOptionsRequired && !isPro && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void openAdPrivacyOptions()}
+            className="mt-1 text-[11px] text-slate-400 underline hover:text-cyan-300 transition disabled:opacity-50"
+          >
+            Ad privacy choices
+          </button>
+        )}
       </div>
     </div>
   );

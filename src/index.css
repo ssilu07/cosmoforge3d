@@ -22,6 +22,18 @@ html, body, #root {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Comfortable touch targets on phones and tablets, whatever size a component asks for */
+@media (max-width: 1023px) {
+  button {
+    min-height: 40px !important;
+    min-width: 40px !important;
+  }
+  /* Keep a lone icon centred in the enlarged button */
+  button > svg:only-child {
+    margin-inline: auto;
+  }
+}
+
 /* Hide horizontal scrollbar inside touch-scrollable pill strips */
 .no-scrollbar {
   scrollbar-width: none;

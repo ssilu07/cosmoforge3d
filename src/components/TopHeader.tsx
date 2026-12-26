@@ -157,7 +157,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               alt="CosmoForge"
               className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg object-cover shadow-lg shadow-pulsar/25 ring-1 ring-pulsar/30 shrink-0"
             />
-            <div className="hidden sm:block min-w-0">
+            <div className="hidden sm:block lg:hidden xl:block min-w-0">
               <h1 className="text-[13px] sm:text-sm font-bold tracking-tight bg-gradient-to-r from-slate-100 via-slate-200 to-pulsar bg-clip-text text-transparent whitespace-nowrap">
                 CosmoForge
               </h1>
@@ -235,7 +235,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             data-tour="share-btn"
             onClick={onOpenShare}
             aria-label="Share Universe"
-            className="min-h-[34px] px-2 py-1 rounded-xl bg-gradient-to-r from-cyan-500/25 to-sky-500/25 border border-cyan-500/50 text-cyan-200 text-[11px] font-bold flex items-center gap-1 transition"
+            className="min-h-[34px] px-2 py-1 rounded-xl bg-gradient-to-r from-cyan-500/25 to-sky-500/25 border border-cyan-500/50 text-cyan-200 text-[11px] font-bold flex items-center justify-center gap-1 transition"
           >
             <Share2 className="w-3.5 h-3.5 text-cyan-300" aria-hidden="true" />
             <span className="hidden min-[390px]:inline">Share</span>
@@ -263,7 +263,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
             >
               {tab.icon}
               <span className="lg:hidden">{tab.mobileLabel}</span>
-              <span className="hidden lg:inline">{tab.desktopLabel}</span>
+              <span className="hidden lg:inline 2xl:hidden">{tab.mobileLabel}</span>
+              <span className="hidden 2xl:inline">{tab.desktopLabel}</span>
             </button>
           );
         })}
@@ -391,8 +392,8 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           }`}
           title="Director Mode: Clean HUD, Captions, Snapshots & Video Recording (H)"
         >
-          <Film className="w-3.5 h-3.5 text-fuchsia-400" />
-          <span>Director</span>
+          <Film className="w-3.5 h-3.5 text-fuchsia-400" aria-hidden="true" />
+          <span className="sr-only 2xl:not-sr-only">Director</span>
           {directorLocked && <Crown className="w-3 h-3 text-amber-300" aria-hidden="true" />}
         </button>
         <button
@@ -406,7 +407,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           title={isPro ? 'CosmoForge Pro Active' : 'Upgrade to Pro & Remove Ads'}
         >
           <Crown className="w-3.5 h-3.5 text-amber-300" />
-          <span>{isPro ? 'PRO ✓' : 'Go Pro'}</span>
+          <span className="sr-only xl:not-sr-only">{isPro ? 'PRO ✓' : 'Go Pro'}</span>
         </button>
         {onStartTour && (
           <button
@@ -427,7 +428,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
           title="Share Universe Link & Download Cosmic Snapshot Card"
         >
           <Share2 className="w-3.5 h-3.5 text-cyan-300" />
-          <span>Share</span>
+          <span className="sr-only xl:not-sr-only">Share</span>
         </button>
       </div>
 

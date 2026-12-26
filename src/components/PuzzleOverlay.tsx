@@ -8,6 +8,8 @@ import { CelestialBodyData, PuzzleMission } from '../types';
 import { Award, CheckCircle2, ChevronDown, ChevronUp, Lock, RotateCcw, Star, Trophy, XCircle } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useMonetization } from '../monetization/MonetizationContext';
+import { nearestLagrangePoint } from '../engine/lagrange';
+import { PuzzleStars } from '../progress';
 
 interface PuzzleOverlayProps {
   onLoadMissionBodies: (bodies: CelestialBodyData[]) => void;
@@ -20,6 +22,8 @@ interface PuzzleOverlayProps {
     feedback: string;
   };
   onResetMission: () => void;
+  /** Best saved result per puzzle id */
+  bestStars: PuzzleStars;
 }
 
 /** Orbital energy and periapsis of a body around a central mass (G = 1). */
@@ -35,14 +39,7 @@ function orbitAround(body: CelestialBodyData, center: Pick<CelestialBodyData, 'm
   return { isBound: energy < 0, periapsis: (h * h) / (mu * (1 + ecc)) };
 }
 
-function distanceToL1(earth: CelestialBodyData, moon: CelestialBodyData, probe: CelestialBodyData): number {
-  const k = 1 - Math.cbrt(moon.mass / (3 * earth.mass));
-  const l1X = earth.position.x + (moon.position.x - earth.position.x) * k;
-  const l1Y = earth.position.y + (moon.position.y - earth.position.y) * k;
-  return Math.hypot(probe.position.x - l1X, probe.position.y - l1Y);
-}
-
-const L1_TOLERANCE = 12.0;
+const LAGRANGE_TOLERANCE = 12.0;
 
 export const PUZZLE_MISSIONS: PuzzleMission[] = [
   {
@@ -159,7 +156,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
   {
     id: 'm2_lagrange_parking',
     title: '2. Lagrange Parking',
-    description: 'Park a space telescope into the L1 or L4/L5 gravitational equilibrium sweet spot of Earth-Moon.',
+    description: 'Park a space telescope into the L1, L4 or L5 gravitational equilibrium sweet spot of Earth-Moon.',
     targetObjective: 'Maintain station-keeping within equilibrium zone for 6 seconds.',
     setup: () => {
       const G = 1.0;
@@ -207,7 +204,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
     isHolding: (bodies) => {
       const [earth, moon, probe] = bodies;
       if (!earth || !moon || !probe || probe.isDestroyed) return false;
-      return distanceToL1(earth, moon, probe) <= L1_TOLERANCE;
+      return nearestLagrangePoint(earth, moon, probe).distance <= LAGRANGE_TOLERANCE;
     },
     evaluate: (bodies, elapsed) => {
       if (bodies.length < 3) {
@@ -215,7 +212,7 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
           status: 'in_progress',
           stars: 0,
           progress: 0,
-          feedback: 'Deploy space telescope probe near the L1 or L4/L5 sweet spots.',
+          feedback: 'Deploy space telescope probe near the L1, L4 or L5 sweet spot.',
         };
       }
       const earth = bodies[0];
@@ -226,17 +223,17 @@ export const PUZZLE_MISSIONS: PuzzleMission[] = [
         return { status: 'defeat', stars: 0, progress: 0, feedback: 'Telescope collided with celestial body!' };
       }
 
-      const distToL1 = distanceToL1(earth, moon, tele);
-      if (distToL1 <= L1_TOLERANCE) {
+      const { point, distance } = nearestLagrangePoint(earth, moon, tele);
+      if (distance <= LAGRANGE_TOLERANCE) {
         const reqTime = 6.0;
         const progress = Math.min(1.0, elapsed / reqTime);
         if (elapsed >= reqTime) {
           return { status: 'victory', stars: 3, progress: 1.0, feedback: 'Lagrange Station-Keeping Successful!' };
         }
-        return { status: 'in_progress', stars: 0, progress, feedback: `Holding L1 point... ${(progress * 100).toFixed(0)}%` };
+        return { status: 'in_progress', stars: 0, progress, feedback: `Holding ${point} point... ${(progress * 100).toFixed(0)}%` };
       }
 
-      return { status: 'in_progress', stars: 0, progress: 0, feedback: `Distance to L1 point: ${distToL1.toFixed(1)} units.` };
+      return { status: 'in_progress', stars: 0, progress: 0, feedback: `Distance to ${point} point: ${distance.toFixed(1)} units.` };
     },
   },
   {
@@ -465,6 +462,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
   onSelectMissionIndex,
   evalResult,
   onResetMission,
+  bestStars,
 }) => {
   const mission = PUZZLE_MISSIONS[activeMissionIndex];
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -491,7 +489,7 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
 
   return (
     <div
-      className="absolute top-[6.25rem] lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[480px] max-h-[44dvh] lg:max-h-[75dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/95 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
+      className="absolute top-[7.75rem] lg:top-20 left-2 right-2 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[480px] max-h-[44dvh] lg:max-h-[75dvh] overflow-y-auto overscroll-contain z-20 bg-slate-950/95 lg:bg-slate-950/90 lg:backdrop-blur-md border border-slate-800/80 rounded-2xl p-3 sm:p-4 shadow-2xl space-y-2.5 sm:space-y-3"
       onMouseDown={(e) => e.stopPropagation()}
       onPointerDown={(e) => e.stopPropagation()}
     >
@@ -513,6 +511,15 @@ export const PuzzleOverlay: React.FC<PuzzleOverlayProps> = ({
               >
                 {locked && <Lock className="w-3 h-3 text-amber-300 shrink-0" aria-hidden="true" />}
                 <span>L{idx + 1}</span>
+                {bestStars[m.id] && (
+                  <span
+                    className="flex items-center text-amber-300"
+                    aria-label={`Best: ${bestStars[m.id]} of 3 stars`}
+                  >
+                    {bestStars[m.id]}
+                    <Star className="w-3 h-3 fill-amber-300" aria-hidden="true" />
+                  </span>
+                )}
               </button>
             );
           })}

@@ -3,7 +3,14 @@
 // ============================================================================
 
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { CelestialBodyData, WorkbenchMode, BodyType, Vector2D, DeltaVDirection } from './types';
+import {
+  CelestialBodyData,
+  WorkbenchMode,
+  BodyType,
+  Vector2D,
+  DeltaVDirection,
+  SharedUniverseState,
+} from './types';
 import { GravityEngine } from './engine/GravityEngine';
 import { CosmicAudioSynth } from './engine/CosmicAudioSynth';
 import { SpacetimeCanvas, ExplosionEventData, SpacetimeCanvasHandle } from './components/SpacetimeCanvas';
@@ -20,8 +27,31 @@ import { PaywallModal } from './components/PaywallModal';
 import { SimulatedAdModal } from './components/SimulatedAdModal';
 import { useMonetization } from './monetization/MonetizationContext';
 import { REAL_MISSIONS } from './data/realMissions';
-import { buildShareableUniverseUrl, readSharedUniverseFromLocation } from './engine/UniverseSerializer';
+import {
+  buildShareableUniverse,
+  decodeUniverseState,
+  encodeUniverseState,
+  extractUniverseCode,
+  readSharedUniverseFromLocation,
+} from './engine/UniverseSerializer';
+import { RewindBuffer } from './engine/RewindBuffer';
+import { isNativeAndroid } from './monetization/nativePlugins';
+import { dataUrlToBlob, saveFile } from './native/media';
+import {
+  loadPuzzleStars,
+  loadSandboxToken,
+  PuzzleStars,
+  savePuzzleStars,
+  saveSandboxToken,
+} from './progress';
 import { Sparkles } from 'lucide-react';
+
+declare global {
+  interface Window {
+    /** Called by MainActivity when Android's back button is pressed. */
+    cosmoforgeHandleBack?: () => boolean;
+  }
+}
 
 export const App: React.FC = () => {
   const engine = useMemo(() => new GravityEngine(), []);
@@ -31,6 +61,8 @@ export const App: React.FC = () => {
     maybeShowInterstitial,
     setBannerSuppressed,
     paywallRequest,
+    closePaywall,
+    isBusy: isPurchaseBusy,
   } = useMonetization();
 
   // Application State
@@ -94,7 +126,7 @@ export const App: React.FC = () => {
 
   // Share Dialog State
   const [isShareOpen, setIsShareOpen] = useState<boolean>(false);
-  const [shareUrl, setShareUrl] = useState<string>('');
+  const [shared, setShared] = useState<{ code: string; url: string | null }>({ code: '', url: null });
   const [snapshotDataUrl, setSnapshotDataUrl] = useState<string | null>(null);
 
   // Interactive First-Time Onboarding Walkthrough State
@@ -138,8 +170,75 @@ export const App: React.FC = () => {
     });
   };
 
-  // Circular history buffer for reverse time rewind
-  const historyBufferRef = useRef<CelestialBodyData[][]>([]);
+  const rewindBuffer = useMemo(() => new RewindBuffer(), []);
+  const [puzzleStars, setPuzzleStars] = useState<PuzzleStars>(loadPuzzleStars);
+
+  // A sandbox opened from someone's link must not overwrite the player's own saved one
+  const isSandboxBorrowedRef = useRef<boolean>(false);
+
+  /** Replaces the whole universe; earlier history belongs to a different one, so it is dropped. */
+  const loadBodies = (next: CelestialBodyData[]) => {
+    rewindBuffer.clear();
+    setBodies(next);
+  };
+
+  // Bumped by every save and clear, so a slow save cannot bring back an older state
+  const sandboxVersionRef = useRef<number>(0);
+  const sandboxSaveRef = useRef<Promise<void>>(Promise.resolve());
+
+  const clearSavedSandbox = () => {
+    sandboxVersionRef.current++;
+    saveSandboxToken(null);
+  };
+
+  const writeSandbox = useCallback(async () => {
+    if (modeRef.current !== 'sandbox' || isSandboxBorrowedRef.current) return;
+    const current = bodiesRef.current.filter((b) => !b.isDestroyed);
+    const version = ++sandboxVersionRef.current;
+    if (current.length === 0) {
+      saveSandboxToken(null);
+      return;
+    }
+    const token = await encodeUniverseState({
+      v: 1,
+      mode: 'sandbox',
+      bodies: current,
+      selectedBodyId: null,
+      timeScale: 1,
+      showTrajectories: true,
+      showSpacetimeGrid: true,
+      showVelocityVectors: false,
+    });
+    if (version === sandboxVersionRef.current) saveSandboxToken(token);
+  }, []);
+
+  const saveSandbox = useCallback(() => {
+    sandboxSaveRef.current = writeSandbox();
+    return sandboxSaveRef.current;
+  }, [writeSandbox]);
+
+  useEffect(() => {
+    if (mode !== 'sandbox') return;
+    const timer = window.setInterval(() => void saveSandbox(), 3000);
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') void saveSandbox();
+    };
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [mode, saveSandbox]);
+
+  const restoreSandbox = async () => {
+    await sandboxSaveRef.current;
+    const token = loadSandboxToken();
+    const saved = token ? await decodeUniverseState(token) : null;
+    if (!saved || saved.bodies.length === 0) return;
+    if (modeRef.current !== 'sandbox' || bodiesRef.current.length > 0) return;
+    loadBodies(saved.bodies);
+    triggerEventToast('🌌 Your saved sandbox is back');
+  };
 
   const triggerEventToast = (msg: string) => {
     setEventToast(msg);
@@ -243,8 +342,54 @@ export const App: React.FC = () => {
       color: '#fef08a',
     };
 
-    setBodies(initialBodies);
+    loadBodies(initialBodies);
     setSelectedBodyId(window.innerWidth >= 1024 ? 'earth' : null);
+  };
+
+  const shouldRestoreSandboxRef = useRef<boolean>(false);
+  useEffect(() => {
+    if (mode !== 'sandbox' || !shouldRestoreSandboxRef.current) return;
+    shouldRestoreSandboxRef.current = false;
+    void restoreSandbox();
+  });
+
+  const applySharedUniverse = (shared: SharedUniverseState) => {
+    isSandboxBorrowedRef.current = shared.mode === 'sandbox';
+    setMode(shared.mode);
+    loadBodies(shared.bodies);
+    setSelectedBodyId(shared.selectedBodyId);
+    setTimeScale(shared.timeScale);
+    setShowTrajectories(shared.showTrajectories);
+    setShowSpacetimeGrid(shared.showSpacetimeGrid);
+    setShowVelocityVectors(shared.showVelocityVectors);
+    if (shared.missionIndex !== undefined && REAL_MISSIONS[shared.missionIndex]) {
+      setMissionIndex(shared.missionIndex);
+    }
+    if (shared.puzzleIndex !== undefined && PUZZLE_MISSIONS[shared.puzzleIndex]) {
+      setPuzzleIndex(shared.puzzleIndex);
+    }
+    if (shared.labIndex !== undefined && GUIDED_LABS[shared.labIndex]) {
+      setLabIndex(shared.labIndex);
+    }
+    if (shared.showHabitableZone !== undefined) {
+      setShowHabitableZone(shared.showHabitableZone);
+    }
+    setDirectorCaption(shared.caption ?? '');
+    setMissionElapsed(0);
+    resetPuzzleRun();
+    setIsPaused(false);
+  };
+
+  /** Opens a pasted link, code or shared message. Returns false if it holds no valid universe. */
+  const handleOpenSharedText = async (text: string): Promise<boolean> => {
+    const code = extractUniverseCode(text);
+    const universe = code ? await decodeUniverseState(code) : null;
+    if (!universe || universe.bodies.length === 0) return false;
+    await saveSandbox();
+    applySharedUniverse(universe);
+    setIsShareOpen(false);
+    triggerEventToast('🌌 Loaded shared universe!');
+    return true;
   };
 
   // Initialize on mount (load shared universe from ?u= if present, else Solar System)
@@ -256,28 +401,7 @@ export const App: React.FC = () => {
       const shared = await readSharedUniverseFromLocation();
       if (cancelled) return;
       if (shared && shared.bodies.length > 0) {
-        setMode(shared.mode);
-        setBodies(shared.bodies);
-        setSelectedBodyId(shared.selectedBodyId);
-        setTimeScale(shared.timeScale);
-        setShowTrajectories(shared.showTrajectories);
-        setShowSpacetimeGrid(shared.showSpacetimeGrid);
-        setShowVelocityVectors(shared.showVelocityVectors);
-        if (shared.missionIndex !== undefined && REAL_MISSIONS[shared.missionIndex]) {
-          setMissionIndex(shared.missionIndex);
-        }
-        if (shared.puzzleIndex !== undefined && PUZZLE_MISSIONS[shared.puzzleIndex]) {
-          setPuzzleIndex(shared.puzzleIndex);
-        }
-        if (shared.labIndex !== undefined && GUIDED_LABS[shared.labIndex]) {
-          setLabIndex(shared.labIndex);
-        }
-        if (shared.showHabitableZone !== undefined) {
-          setShowHabitableZone(shared.showHabitableZone);
-        }
-        if (shared.caption) {
-          setDirectorCaption(shared.caption);
-        }
+        applySharedUniverse(shared);
         triggerEventToast('🌌 Loaded shared universe from link!');
       } else {
         initSolarSystem();
@@ -336,6 +460,27 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isShareOpen, isDirectorMode, requireAccess]);
 
+  // Android back button: close the topmost panel. Returning false sends the app to the background.
+  useEffect(() => {
+    const closeTopmost = (): boolean => {
+      if (paywallRequest) {
+        if (!isPurchaseBusy) closePaywall();
+      } else if (isShareOpen) setIsShareOpen(false);
+      else if (isTourOpen) setIsTourOpen(false);
+      else if (isDirectorMode) {
+        if (isRecording) handleToggleRecording();
+        setIsDirectorMode(false);
+      } else if (isDrawerOpen) setIsDrawerOpen(false);
+      else if (isMobile && selectedBodyId) setSelectedBodyId(null);
+      else return false;
+      return true;
+    };
+    window.cosmoforgeHandleBack = closeTopmost;
+    return () => {
+      delete window.cosmoforgeHandleBack;
+    };
+  });
+
   // Suppress banner ads cleanly while in Director Mode, Share Dialog, Onboarding Tour, Mobile Forge Drawer, or Paywall Modal
   useEffect(() => {
     setBannerSuppressed(
@@ -348,10 +493,11 @@ export const App: React.FC = () => {
     if (newMode !== mode) {
       void maybeShowInterstitial(`mode_switch:${newMode}`);
     }
+    void saveSandbox();
+    isSandboxBorrowedRef.current = false;
     setMode(newMode);
     setSelectedBodyId(null);
     setIsDrawerOpen(false);
-    historyBufferRef.current = [];
     setIsSlingshotActive(false);
 
     const desktopView = window.innerWidth >= 1024;
@@ -362,16 +508,17 @@ export const App: React.FC = () => {
       setIsPaused(false);
       setTimeScale(1.0);
     } else if (newMode === 'sandbox') {
-      setBodies([]);
+      loadBodies([]);
       setDirectorCaption('');
       setIsSlingshotActive(true);
       setIsPaused(false);
       setTimeScale(1.0);
+      shouldRestoreSandboxRef.current = true;
     } else if (newMode === 'labs') {
       const lab = GUIDED_LABS[0];
       const labBodies = lab.setup();
       setLabIndex(0);
-      setBodies(labBodies);
+      loadBodies(labBodies);
       setSelectedBodyId(desktopView ? (labBodies[1]?.id ?? null) : null);
       setShowHabitableZone(true);
       setDirectorCaption('');
@@ -382,7 +529,7 @@ export const App: React.FC = () => {
       const missionBodies = mission.setup();
       setMissionIndex(0);
       setMissionElapsed(0);
-      setBodies(missionBodies);
+      loadBodies(missionBodies);
       setSelectedBodyId(desktopView ? (missionBodies[2]?.id ?? null) : null);
       setDirectorCaption(mission.defaultCaption);
       setIsPaused(false);
@@ -390,7 +537,7 @@ export const App: React.FC = () => {
     } else if (newMode === 'puzzles') {
       setPuzzleIndex(0);
       resetPuzzleRun();
-      setBodies(PUZZLE_MISSIONS[0].setup());
+      loadBodies(PUZZLE_MISSIONS[0].setup());
       setDirectorCaption('');
       setIsPaused(false);
       setTimeScale(1.0);
@@ -683,29 +830,23 @@ export const App: React.FC = () => {
       if (!isPausedRef.current && currentBodies.length > 0) {
         if (curTimeScale < 0) {
           // Reverse Time Rewind
-          if (historyBufferRef.current.length > 0) {
-            const prevSnapshot = historyBufferRef.current.pop()!;
-            bodiesRef.current = prevSnapshot;
+          const past = rewindBuffer.rewind(currentBodies, dt);
+          puzzleElapsedRef.current = 0;
+          if (past) {
+            bodiesRef.current = past;
             if (now - lastUiSyncTime >= 100) {
               lastUiSyncTime = now;
-              setBodies(prevSnapshot);
+              setBodies(past);
             }
+          } else {
+            setBodies(currentBodies);
+            setTimeScale(1);
+            setIsPaused(true);
+            triggerEventToast('⏪ That is as far back as the rewind goes');
           }
         } else {
-          // Lightweight snapshot for Rewind every 10th frame (~6Hz) without cloning huge trails
           frameCounter++;
-          if (frameCounter % 10 === 0) {
-            const lightSnapshot = currentBodies.map((b) => ({
-              ...b,
-              position: { x: b.position.x, y: b.position.y },
-              velocity: { x: b.velocity.x, y: b.velocity.y },
-              trail: b.trail.slice(-24),
-            }));
-            historyBufferRef.current.push(lightSnapshot);
-            if (historyBufferRef.current.length > 60) {
-              historyBufferRef.current.shift();
-            }
-          }
+          rewindBuffer.record(currentBodies, dt);
 
           // Advance Physics Integration & Radiative Thermodynamics
           const effectiveDt = dt * curTimeScale;
@@ -776,6 +917,7 @@ export const App: React.FC = () => {
             if (shouldSyncUi && !puzzleWonRef.current) {
               const result = puzzle.evaluate(currentBodies, nextElapsed);
               puzzleWonRef.current = result.status === 'victory';
+              if (puzzleWonRef.current) setPuzzleStars(savePuzzleStars(puzzle.id, result.stars));
               setPuzzleElapsed(nextElapsed);
               setPuzzleResult(result);
             }
@@ -859,13 +1001,14 @@ export const App: React.FC = () => {
     };
   }, [activeBodies, directorCaption, mode, currentRealMission, puzzleIndex]);
 
-  const triggerPngDownload = (dataUrl: string, filename: string) => {
-    const a = document.createElement('a');
-    a.href = dataUrl;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+  const saveWithToast = async (blob: Blob, filename: string, savedMessage: string) => {
+    try {
+      // 'shared' means the share sheet is already open, which speaks for itself
+      if ((await saveFile(blob, filename)) === 'saved') triggerEventToast(savedMessage);
+    } catch (err) {
+      console.warn('[Media] save failed:', err);
+      triggerEventToast('⚠️ Could not save the file. Please check your free storage.');
+    }
   };
 
   // Share Universe & Snapshot Card Handler
@@ -879,22 +1022,25 @@ export const App: React.FC = () => {
     });
     setSnapshotDataUrl(snap || null);
 
-    const url = await buildShareableUniverseUrl({
-      v: 1,
-      mode,
-      bodies,
-      selectedBodyId,
-      timeScale,
-      showTrajectories,
-      showSpacetimeGrid,
-      showVelocityVectors,
-      missionIndex: mode === 'missions' ? missionIndex : undefined,
-      puzzleIndex: mode === 'puzzles' ? puzzleIndex : undefined,
-      labIndex: mode === 'labs' ? labIndex : undefined,
-      showHabitableZone,
-      caption: directorCaption.trim() || undefined,
-    });
-    setShareUrl(url);
+    const result = await buildShareableUniverse(
+      {
+        v: 1,
+        mode,
+        bodies,
+        selectedBodyId,
+        timeScale,
+        showTrajectories,
+        showSpacetimeGrid,
+        showVelocityVectors,
+        missionIndex: mode === 'missions' ? missionIndex : undefined,
+        puzzleIndex: mode === 'puzzles' ? puzzleIndex : undefined,
+        labIndex: mode === 'labs' ? labIndex : undefined,
+        showHabitableZone,
+        caption: directorCaption.trim() || undefined,
+      },
+      isNativeAndroid()
+    );
+    setShared(result);
     setIsShareOpen(true);
   };
 
@@ -906,8 +1052,11 @@ export const App: React.FC = () => {
       showWatermark: true,
     });
     if (dataUrl) {
-      triggerPngDownload(dataUrl, `cosmoforge-${Date.now()}.png`);
-      triggerEventToast('📸 High-Res 3D Cosmic Snapshot saved!');
+      void saveWithToast(
+        dataUrlToBlob(dataUrl),
+        `cosmoforge-${Date.now()}.png`,
+        '📸 High-Res 3D Cosmic Snapshot saved!'
+      );
     }
   };
 
@@ -960,10 +1109,7 @@ export const App: React.FC = () => {
     mediaRecorder.onstop = () => {
       capture.stop();
       const blob = new Blob(chunks, { type: mimeType || 'video/webm' });
-      const url = URL.createObjectURL(blob);
-      triggerPngDownload(url, `cosmoforge-clip-${Date.now()}.webm`);
-      setTimeout(() => URL.revokeObjectURL(url), 5000);
-      triggerEventToast('🎬 WebM Video Clip saved!');
+      void saveWithToast(blob, `cosmoforge-clip-${Date.now()}.webm`, '🎬 WebM Video Clip saved!');
     };
 
     recorderRef.current = { mediaRecorder, stopStream: capture.stop };
@@ -999,7 +1145,7 @@ export const App: React.FC = () => {
 
       {/* Live Cosmic Event Toast Notification */}
       {eventToast && !isDirectorMode && !isTourOpen && (
-        <div className="absolute top-[7.75rem] lg:top-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/95 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)]">
+        <div className="absolute top-[8.75rem] lg:top-20 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-sm mx-auto z-40 pointer-events-none flex items-center justify-center gap-2 px-3.5 py-2 rounded-2xl bg-slate-950/95 border border-amber-500/60 text-amber-200 text-xs font-semibold shadow-[0_0_30px_rgba(245,158,11,0.35)]">
           <Sparkles className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
           <span className="truncate">{eventToast}</span>
         </div>
@@ -1063,7 +1209,9 @@ export const App: React.FC = () => {
             isSlingshotActive={isSlingshotActive}
             onToggleSlingshot={() => setIsSlingshotActive((prev) => !prev)}
             onClearUniverse={() => {
-              setBodies([]);
+              loadBodies([]);
+              isSandboxBorrowedRef.current = false;
+              if (mode === 'sandbox') clearSavedSandbox();
               resetPuzzleRun();
             }}
             isOpen={isDrawerOpen}
@@ -1091,7 +1239,7 @@ export const App: React.FC = () => {
                 requireAccess(`lab:${idx}`, lab.title, () => {
                   const nextBodies = lab.setup();
                   setLabIndex(idx);
-                  setBodies(nextBodies);
+                  loadBodies(nextBodies);
                   setSelectedBodyId(!isMobile ? (nextBodies[1]?.id ?? null) : null);
                   setShowHabitableZone(idx !== 2);
                   setIsPaused(false);
@@ -1103,7 +1251,7 @@ export const App: React.FC = () => {
               onResetLab={() => {
                 const lab = GUIDED_LABS[labIndex];
                 const nextBodies = lab.setup();
-                setBodies(nextBodies);
+                loadBodies(nextBodies);
                 setSelectedBodyId(!isMobile ? (nextBodies[1]?.id ?? null) : null);
                 setIsPaused(false);
               }}
@@ -1119,7 +1267,7 @@ export const App: React.FC = () => {
                   const nextBodies = mission.setup();
                   setMissionIndex(idx);
                   setMissionElapsed(0);
-                  setBodies(nextBodies);
+                  loadBodies(nextBodies);
                   setSelectedBodyId(!isMobile ? (nextBodies[2]?.id ?? null) : null);
                   setDirectorCaption(mission.defaultCaption);
                   setTimeScale(mission.recommendedTimeScale);
@@ -1135,7 +1283,7 @@ export const App: React.FC = () => {
                 const mission = REAL_MISSIONS[missionIndex];
                 const nextBodies = mission.setup();
                 setMissionElapsed(0);
-                setBodies(nextBodies);
+                loadBodies(nextBodies);
                 setSelectedBodyId(!isMobile ? (nextBodies[2]?.id ?? null) : null);
                 setIsPaused(false);
               }}
@@ -1150,15 +1298,16 @@ export const App: React.FC = () => {
                 resetPuzzleRun();
               }}
               onLoadMissionBodies={(newBodies) => {
-                setBodies(newBodies);
+                loadBodies(newBodies);
                 resetPuzzleRun();
               }}
               evalResult={puzzleResult}
               onResetMission={() => {
                 void maybeShowInterstitial('puzzle_reset');
                 resetPuzzleRun();
-                setBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
+                loadBodies(PUZZLE_MISSIONS[puzzleIndex].setup());
               }}
+              bestStars={puzzleStars}
             />
           )}
         </>
@@ -1190,13 +1339,18 @@ export const App: React.FC = () => {
       <ShareDialog
         isOpen={isShareOpen}
         onClose={() => setIsShareOpen(false)}
-        shareUrl={shareUrl}
+        shareUrl={shared.url}
+        shareCode={shared.code}
+        onOpenShared={handleOpenSharedText}
         snapshotDataUrl={snapshotDataUrl}
         systemStats={systemStats}
         onDownloadSnapshot={() => {
           if (snapshotDataUrl) {
-            triggerPngDownload(snapshotDataUrl, `cosmoforge-card-${Date.now()}.png`);
-            triggerEventToast('🖼️ Cosmic Snapshot Card downloaded!');
+            void saveWithToast(
+              dataUrlToBlob(snapshotDataUrl),
+              `cosmoforge-card-${Date.now()}.png`,
+              '🖼️ Cosmic Snapshot Card saved!'
+            );
           }
         }}
       />

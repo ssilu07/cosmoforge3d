@@ -6,11 +6,19 @@
 
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Check, Copy, Download, Share2, Sparkles, X } from 'lucide-react';
+import { isNativeAndroid } from '../monetization/nativePlugins';
+import { canShare, dataUrlToBlob, shareUniverse } from '../native/media';
+
+const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.royals.cosmoforge';
 
 interface ShareDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  shareUrl: string;
+  /** Link that opens this universe in a browser, or null when only the code can be shared. */
+  shareUrl: string | null;
+  shareCode: string;
+  /** Opens a pasted link or code; resolves to false if it is not valid. */
+  onOpenShared: (text: string) => Promise<boolean>;
   snapshotDataUrl: string | null;
   systemStats: {
     title: string;
@@ -40,6 +48,8 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
   isOpen,
   onClose,
   shareUrl,
+  shareCode,
+  onOpenShared,
   snapshotDataUrl,
   systemStats,
   onDownloadSnapshot,
@@ -47,6 +57,10 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
   const urlInputId = useId();
+  const openInputId = useId();
+  const shareValue = shareUrl ?? shareCode;
+  const [pastedText, setPastedText] = useState<string>('');
+  const [openFailed, setOpenFailed] = useState<boolean>(false);
 
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [liveMessage, setLiveMessage] = useState<string>('');
@@ -62,6 +76,8 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
       dialog.showModal();
       setCopyStatus('idle');
       setLiveMessage('');
+      setPastedText('');
+      setOpenFailed(false);
     } else if (!isOpen && dialog.open) {
       dialog.close();
     }
@@ -133,27 +149,38 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
   };
 
   const handleCopyLink = async () => {
-    if (!shareUrl) return;
+    if (!shareValue) return;
     try {
-      await navigator.clipboard.writeText(shareUrl);
+      await navigator.clipboard.writeText(shareValue);
       announceCopy(true);
     } catch {
-      const ok = legacyCopy(shareUrl);
+      const ok = legacyCopy(shareValue);
       announceCopy(ok);
     }
   };
 
   const handleNativeShare = async () => {
-    if (!navigator.share) return;
+    const intro = `Explore this live N-body spacetime simulation (${systemStats.bodyCount} bodies, ${systemStats.totalMass}) in CosmoForge!`;
+    const text = shareUrl
+      ? isNativeAndroid()
+        ? `${intro}\n${shareUrl}`
+        : intro
+      : `${intro}\n\nGet the app: ${PLAY_STORE_URL}\nThen tap Share and paste this message to open my universe:\n${shareCode}`;
     try {
-      await navigator.share({
+      await shareUniverse({
         title: `CosmoForge — ${systemStats.title}`,
-        text: `Explore this live N-body spacetime simulation (${systemStats.bodyCount} bodies, ${systemStats.totalMass}) in CosmoForge!`,
+        text,
         url: shareUrl,
+        image: snapshotDataUrl ? dataUrlToBlob(snapshotDataUrl) : null,
       });
     } catch {
       // User cancelled share sheet
     }
+  };
+
+  const handleOpenPasted = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setOpenFailed(!(await onOpenShared(pastedText)));
   };
 
   return (
@@ -175,7 +202,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 Share Universe &amp; Cosmic Snapshot
               </h1>
               <p className="text-[11px] text-slate-400 font-mono">
-                Anyone with this link opens the exact orbital state
+                Anyone with this {shareUrl ? 'link' : 'code'} opens the exact orbital state
               </p>
             </div>
           </div>
@@ -225,14 +252,14 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
         {/* Shareable URL Field + Copy Button */}
         <div className="space-y-1.5">
           <label htmlFor={urlInputId} className="block text-[11px] font-mono uppercase tracking-wider text-slate-400">
-            Interactive Simulation Link
+            {shareUrl ? 'Interactive Simulation Link' : 'Universe Code'}
           </label>
           <div className="flex items-center gap-2">
             <input
               id={urlInputId}
               type="text"
               readOnly
-              value={shareUrl}
+              value={shareValue}
               onFocus={(e) => e.currentTarget.select()}
               className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700/80 text-xs font-mono text-cyan-200 focus:outline-none focus:border-cyan-400"
             />
@@ -255,7 +282,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 ) : (
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                 )}
-                <span>{copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Failed' : 'Copy Link'}</span>
+                <span>{copyStatus === 'copied' ? 'Copied' : copyStatus === 'failed' ? 'Failed' : shareUrl ? 'Copy Link' : 'Copy Code'}</span>
               </button>
               <span role="status" className="sr-only">
                 {liveMessage}
@@ -264,9 +291,43 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
           </div>
         </div>
 
+        {/* Open a universe someone else shared */}
+        <form onSubmit={handleOpenPasted} className="space-y-1.5">
+          <label htmlFor={openInputId} className="block text-[11px] font-mono uppercase tracking-wider text-slate-400">
+            Open a Shared Universe
+          </label>
+          <div className="flex items-center gap-2">
+            <input
+              id={openInputId}
+              type="text"
+              value={pastedText}
+              onChange={(e) => {
+                setPastedText(e.target.value);
+                setOpenFailed(false);
+              }}
+              placeholder="Paste a link, code or message"
+              autoComplete="off"
+              aria-invalid={openFailed}
+              className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-slate-900 border border-slate-700/80 text-xs text-cyan-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-400"
+            />
+            <button
+              type="submit"
+              disabled={!pastedText.trim()}
+              className="shrink-0 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-cyan-200 transition disabled:opacity-50"
+            >
+              Open
+            </button>
+          </div>
+          {openFailed && (
+            <p role="alert" className="text-[11px] text-rose-300">
+              That does not contain a valid universe. Copy the whole message and try again.
+            </p>
+          )}
+        </form>
+
         {/* Footer Actions */}
         <div className="flex items-center justify-between pt-2 border-t border-slate-800/80">
-          {typeof navigator !== 'undefined' && 'share' in navigator ? (
+          {canShare() ? (
             <button
               type="button"
               onClick={handleNativeShare}

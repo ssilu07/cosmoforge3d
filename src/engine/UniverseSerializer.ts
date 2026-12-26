@@ -269,13 +269,30 @@ export async function decodeUniverseState(token: string): Promise<SharedUniverse
 }
 
 /**
- * Builds a complete shareable URL for the current simulation state.
+ * Public address of the web version, e.g. 'https://example.com/'. Inside the Android app the page
+ * runs on a private localhost address, so without this the app shares a universe code instead.
  */
-export async function buildShareableUniverseUrl(state: SharedUniverseState): Promise<string> {
-  const token = await encodeUniverseState(state);
-  const url = new URL(window.location.href);
-  url.searchParams.set('u', token);
-  return url.toString();
+export const PUBLIC_WEB_URL = '';
+
+/**
+ * Builds the shareable code for the current simulation state, plus a link when there is an address
+ * that other people can open.
+ */
+export async function buildShareableUniverse(
+  state: SharedUniverseState,
+  isNativeApp: boolean
+): Promise<{ code: string; url: string | null }> {
+  const code = await encodeUniverseState(state);
+  const base = isNativeApp ? PUBLIC_WEB_URL : window.location.href;
+  if (!base) return { code, url: null };
+  const url = new URL(base);
+  url.searchParams.set('u', code);
+  return { code, url: url.toString() };
+}
+
+/** Finds a universe code in pasted text: a bare code, a share link, or a whole shared message. */
+export function extractUniverseCode(text: string): string | null {
+  return text.match(/(?:^|[\s=])((?:z1|j1)\.[A-Za-z0-9_-]+)/)?.[1] ?? null;
 }
 
 /**

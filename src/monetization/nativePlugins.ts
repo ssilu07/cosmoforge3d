@@ -5,8 +5,16 @@
 
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
+export interface AdsStatus {
+  initialized: boolean;
+  privacyOptionsRequired: boolean;
+}
+
 export interface NativeAdMobPlugin {
-  initialize(options: { testMode: boolean }): Promise<{ initialized: boolean }>;
+  /** Asks for ad consent where the law requires it, then starts the ads SDK if ads are allowed. */
+  initialize(): Promise<AdsStatus>;
+  /** Reopens the consent choices; only available when `privacyOptionsRequired` is true. */
+  showPrivacyOptions(): Promise<AdsStatus>;
   showBanner(options: { adUnitId: string; position?: 'top' | 'bottom' }): Promise<{ shown: boolean }>;
   hideBanner(): Promise<{ hidden: boolean }>;
   showInterstitial(options: { adUnitId: string }): Promise<{ shown: boolean }>;

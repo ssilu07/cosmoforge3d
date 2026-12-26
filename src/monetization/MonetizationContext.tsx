@@ -69,6 +69,9 @@ interface MonetizationContextValue {
 
   /** Ad controls */
   setBannerSuppressed: (suppressed: boolean) => void;
+  /** True where people must be able to revisit their ad consent choice. */
+  adPrivacyOptionsRequired: boolean;
+  openAdPrivacyOptions: () => Promise<void>;
   maybeShowInterstitial: (reason?: string) => Promise<void>;
   watchRewardedToUnlock: (key?: FeatureKey, label?: string) => Promise<boolean>;
 
@@ -131,6 +134,9 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
   const actionCountRef = useRef<number>(0);
   const lastInterstitialAtRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
+  const adsInitializedRef = useRef<boolean>(false);
+  const [billingChecked, setBillingChecked] = useState<boolean>(false);
+  const [adPrivacyOptionsRequired, setAdPrivacyOptionsRequired] = useState<boolean>(false);
   /** Bumped when a purchase starts or ends, so an older ownership query cannot overwrite its result. */
   const purchaseEpochRef = useRef<number>(0);
   const purchaseInFlightRef = useRef<boolean>(false);
@@ -184,22 +190,17 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
     return () => document.removeEventListener('visibilitychange', onVisible);
   }, [isNative, applyOwnedProducts]);
 
-  // Initialize Native AdMob & Google Play Billing on Android
+  // Initialize Google Play Billing on Android
   useEffect(() => {
     if (!isNative || initializedRef.current) return;
     initializedRef.current = true;
 
     (async () => {
       try {
-        await NativeAdMob.initialize({ testMode: MONETIZATION_CONFIG.isTestMode });
-      } catch (err) {
-        console.warn('[AdMob] init failed:', err);
-      }
-
-      try {
         const epoch = purchaseEpochRef.current;
         const billingInit = await NativeBilling.initialize();
         applyOwnedProducts(billingInit.ownedProductIds ?? [], Boolean(billingInit.verified), epoch);
+        setBillingChecked(true);
         const { products } = await NativeBilling.queryProducts({
           productIds: [proId],
           subsProductIds: [proMonthlyId],
@@ -213,9 +214,30 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
         }
       } catch (err) {
         console.warn('[Billing] init failed:', err);
+      } finally {
+        setBillingChecked(true);
       }
     })();
   }, [isNative, proId, proMonthlyId, applyOwnedProducts]);
+
+  // Ask for ad consent and start ads, but only once we know this is not a Pro user
+  useEffect(() => {
+    if (!isNative || !billingChecked || adsRemoved || adsInitializedRef.current) return;
+    adsInitializedRef.current = true;
+    NativeAdMob.initialize()
+      .then((status) => setAdPrivacyOptionsRequired(status.privacyOptionsRequired))
+      .catch((err) => console.warn('[AdMob] init failed:', err));
+  }, [isNative, billingChecked, adsRemoved]);
+
+  const openAdPrivacyOptions = useCallback(async () => {
+    try {
+      const status = await NativeAdMob.showPrivacyOptions();
+      setAdPrivacyOptionsRequired(status.privacyOptionsRequired);
+    } catch (err) {
+      console.warn('[AdMob] privacy options failed:', err);
+      setStatusMessage('Ad privacy choices could not be opened. Please try again.');
+    }
+  }, []);
 
   // Sync Native Banner Visibility
   useEffect(() => {
@@ -458,6 +480,8 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       openPaywall,
       closePaywall,
       setBannerSuppressed,
+      adPrivacyOptionsRequired,
+      openAdPrivacyOptions,
       maybeShowInterstitial,
       watchRewardedToUnlock,
       purchaseProduct,
@@ -480,6 +504,8 @@ export const MonetizationProvider: React.FC<{ children: React.ReactNode }> = ({ 
       paywallRequest,
       openPaywall,
       closePaywall,
+      adPrivacyOptionsRequired,
+      openAdPrivacyOptions,
       maybeShowInterstitial,
       watchRewardedToUnlock,
       purchaseProduct,
