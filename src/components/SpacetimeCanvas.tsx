@@ -14,10 +14,25 @@ import * as THREE from 'three';
 import { CelestialBodyData, Vector2D } from '../types';
 import { GravityEngine } from '../engine/GravityEngine';
 import {
-  getPlanetTextures,
-  getPlanetaryRingTexture,
+  getCoronaTexture,
   getGlowSpriteTexture,
+  getLensHaloTexture,
+  getMilkyWayTexture,
+  getPlanetaryRingTexture,
+  getPlanetTextures,
 } from '../engine/ProceduralPlanetTextures';
+import {
+  applyPlanetShading,
+  createAccretionDiskMaterial,
+  createAsteroidGeometry,
+  createAtmosphereMaterial,
+  createBeamMaterial,
+  createMilkyWay,
+  createRadialRingGeometry,
+  createRingMaterial,
+  createStarfield,
+  createStarMaterial,
+} from '../engine/SpaceMaterials';
 import {
   Camera,
   Compass,
@@ -76,7 +91,31 @@ interface SpacetimeCanvasProps {
   showRocheOverlay?: boolean;
 }
 
+/** Axial tilt in radians, matching the real planets where we know them. */
+function getAxialTilt(b: CelestialBodyData): number {
+  const id = b.id.toLowerCase();
+  if (id.includes('mercury') || id.includes('venus')) return 0.03;
+  if (id.includes('jupiter')) return 0.055;
+  if (id.includes('mars')) return 0.44;
+  if (id.includes('earth')) return 0.41;
+  if (b.type === 'star' || b.type === 'hypergiant') return 0.13;
+  if (b.type === 'moon') return 0.1;
+  return b.type === 'gas_giant' ? 0.466 : 0.35;
+}
+
+/** Air colour and how strongly it shows, or null for airless bodies. */
+function getAtmosphere(b: CelestialBodyData): { color: THREE.Color; strength: number; shell: number } | null {
+  const id = b.id.toLowerCase();
+  if (b.type === 'gas_giant') return { color: new THREE.Color(0.9, 0.72, 0.5), strength: 0.28, shell: 1.025 };
+  if (b.type !== 'terrestrial' || id.includes('mercury')) return null;
+  if (id.includes('mars') || b.color === '#ef4444') return { color: new THREE.Color(0.85, 0.5, 0.32), strength: 0.3, shell: 1.03 };
+  if (id.includes('venus')) return { color: new THREE.Color(1.0, 0.85, 0.55), strength: 0.6, shell: 1.05 };
+  return { color: new THREE.Color(0.25, 0.52, 1.0), strength: 1.0, shell: 1.06 };
+}
+
 interface BodyMeshRecord {
+  /** World direction to the light, shared with this body's shaders */
+  sunDir: THREE.Vector3;
   group: THREE.Group;
   sphere: THREE.Mesh;
   clouds?: THREE.Mesh;
@@ -565,56 +604,25 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     renderer.setSize(width, height);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileViewport ? 1.25 : 2));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.25;
+    renderer.toneMappingExposure = 1.15;
     mount.innerHTML = '';
     mount.appendChild(renderer.domElement);
 
     // 2. Cosmic Ambient & Hemisphere Lighting
-    const ambientLight = new THREE.AmbientLight(0x1e293b, 0.9);
+    const ambientLight = new THREE.AmbientLight(0xbfd0ff, 0.22);
     scene.add(ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(0x38bdf8, 0x090d16, 0.45);
-    scene.add(hemiLight);
+    // Distant sunlight for scenes without a star of their own (puzzles, missions, empty sandbox)
+    const distantSun = new THREE.DirectionalLight(0xfff4e2, 0);
+    distantSun.position.set(-0.75, 0.35, 0.55).normalize();
+    scene.add(distantSun);
 
-    // 3. Deep 3D Volumetric Starfield + Nebula Dust
-    const starCount = isMobileViewport ? 1200 : 3200;
-    const starPositions = new Float32Array(starCount * 3);
-    const starColors = new Float32Array(starCount * 3);
-    const palette = [
-      new THREE.Color('#ffffff'),
-      new THREE.Color('#bae6fd'),
-      new THREE.Color('#fde68a'),
-      new THREE.Color('#ddd6fe'),
-      new THREE.Color('#fbcfe8'),
-    ];
-
-    for (let i = 0; i < starCount; i++) {
-      const r = 450 + Math.random() * 1400;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      starPositions[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = r * Math.sin(phi) * Math.sin(theta);
-      starPositions[i * 3 + 2] = r * Math.cos(phi);
-
-      const col = palette[i % palette.length];
-      const bright = 0.45 + Math.random() * 0.55;
-      starColors[i * 3] = col.r * bright;
-      starColors[i * 3 + 1] = col.g * bright;
-      starColors[i * 3 + 2] = col.b * bright;
-    }
-
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    starGeo.setAttribute('color', new THREE.BufferAttribute(starColors, 3));
-    const starMat = new THREE.PointsMaterial({
-      size: 2.2,
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.85,
-      sizeAttenuation: true,
-    });
-    const starField = new THREE.Points(starGeo, starMat);
+    // 3. Star backdrop + Milky Way, kept centred on the camera so it reads as infinitely far
+    const starField = createStarfield(isMobileViewport ? 2200 : 6000, renderer.getPixelRatio());
     scene.add(starField);
+    const milkyWay = createMilkyWay(getMilkyWayTexture());
+    scene.add(milkyWay);
+    const shaderTime = { value: 0 };
 
     // 4. True 3D Deformed Spacetime Curvature Funnel Grid
     const gridExtent = 620;
@@ -630,7 +638,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const gridSurfaceMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.09,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
@@ -638,7 +646,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       vertexColors: true,
       wireframe: true,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.2,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -688,7 +696,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     // Dictionary of active 3D Celestial Body Meshes & Overlay Rings
     const bodyMeshes = new Map<string, BodyMeshRecord>();
     const hzMeshes = new Map<string, { group: THREE.Group; inner: number; outer: number }>();
-    const ringSegs = isMobileViewport ? 36 : 64;
+    const ringSegs = isMobileViewport ? 64 : 128;
     const hzRingSegs = isMobileViewport ? 48 : 84;
     const rocheRingGeo = new THREE.RingGeometry(0.97, 1.03, isMobileViewport ? 36 : 72);
     rocheRingGeo.rotateX(-Math.PI / 2);
@@ -704,8 +712,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     rocheRingMesh.visible = false;
     scene.add(rocheRingMesh);
     const sphereGeo = isMobileViewport
-      ? new THREE.SphereGeometry(1, 24, 18)
-      : new THREE.SphereGeometry(1, 48, 36);
+      ? new THREE.SphereGeometry(1, 40, 28)
+      : new THREE.SphereGeometry(1, 72, 48);
+    const asteroidGeo = createAsteroidGeometry(isMobileViewport ? 20 : 32);
     const glowTex = getGlowSpriteTexture();
     const ringTex = getPlanetaryRingTexture();
 
@@ -741,6 +750,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       const group = new THREE.Group();
       const texBundle = getPlanetTextures(b.id, b.type, b.color);
 
+      const sunDir = new THREE.Vector3(1, 0, 0);
+      const sunUniform = { value: sunDir };
       let sphereMat: THREE.Material;
       let clouds: THREE.Mesh | undefined;
       let atmosphere: THREE.Mesh | undefined;
@@ -751,27 +762,26 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       let pointLight: THREE.PointLight | undefined;
 
       if (b.type === 'star' || b.type === 'hypergiant') {
-        sphereMat = new THREE.MeshBasicMaterial({
-          map: texBundle.map,
-        });
+        const isBlue = b.type === 'hypergiant' || b.color === '#3b82f6';
+        sphereMat = createStarMaterial(texBundle.map, shaderTime, isBlue);
 
         // Glowing Solar Corona Sprite
         const spriteMat = new THREE.SpriteMaterial({
-          map: glowTex,
-          color: new THREE.Color(b.color),
+          map: getCoronaTexture(),
+          color: isBlue ? 0x8fb8ff : 0xffb566,
           transparent: true,
-          opacity: 0.95,
+          opacity: 0.9,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         coronaSprite = new THREE.Sprite(spriteMat);
-        coronaSprite.scale.set(4.2, 4.2, 1.0);
+        coronaSprite.scale.set(5.0, 5.0, 1.0);
         group.add(coronaSprite);
 
         // Real 3D PointLight illuminating all planets in the system
         pointLight = new THREE.PointLight(
-          b.type === 'hypergiant' ? 0x93c5fd : 0xfff3d6,
-          4.2,
+          isBlue ? 0xc4d8ff : 0xfff4e6,
+          5.0,
           0,
           0 // Zero decay so outer planets receive crisp directional sunlight
         );
@@ -781,48 +791,33 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         sphereMat = new THREE.MeshBasicMaterial({ color: 0x000000 });
 
         // Tilted Relativistic Accretion Disk
-        const diskGeo = new THREE.RingGeometry(1.35, 4.2, ringSegs);
-        diskGeo.rotateX(-Math.PI * 0.38);
-        const diskMat = new THREE.MeshBasicMaterial({
-          map: ringTex,
-          color: 0xf59e0b,
-          side: THREE.DoubleSide,
-          transparent: true,
-          opacity: 0.95,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
-        accretionDisk = new THREE.Mesh(diskGeo, diskMat);
+        accretionDisk = new THREE.Mesh(
+          createRadialRingGeometry(1.45, 4.4, ringSegs),
+          createAccretionDiskMaterial(shaderTime)
+        );
+        accretionDisk.rotation.z = 0.16;
         group.add(accretionDisk);
 
         // Gravitational Lensing Photon Ring Halo
         const lensMat = new THREE.SpriteMaterial({
-          map: glowTex,
-          color: 0x8b5cf6,
+          map: getLensHaloTexture(),
           transparent: true,
-          opacity: 0.85,
+          opacity: 1.0,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         });
         coronaSprite = new THREE.Sprite(lensMat);
-        coronaSprite.scale.set(4.5, 4.5, 1);
+        coronaSprite.scale.set(4.0, 4.0, 1);
         group.add(coronaSprite);
 
-        pointLight = new THREE.PointLight(0xc084fc, 2.5, 0, 0);
+        pointLight = new THREE.PointLight(0xffc48a, 2.8, 0, 0);
         group.add(pointLight);
       } else if (b.type === 'pulsar') {
-        sphereMat = new THREE.MeshBasicMaterial({ color: 0x00f0ff });
+        sphereMat = createStarMaterial(texBundle.map, shaderTime, true);
 
         // Bipolar Relativistic Synchrotron Radiation Cones
         const coneGeo = new THREE.ConeGeometry(0.9, 10.0, 24, 1, true);
-        const coneMat = new THREE.MeshBasicMaterial({
-          color: 0x00f0ff,
-          transparent: true,
-          opacity: 0.45,
-          side: THREE.DoubleSide,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        });
+        const coneMat = createBeamMaterial(new THREE.Color(0.25, 0.75, 1.0));
         pulsarCone1 = new THREE.Mesh(coneGeo, coneMat);
         pulsarCone1.position.y = 5.0;
         pulsarCone1.rotation.z = Math.PI;
@@ -838,7 +833,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
         const pGlowMat = new THREE.SpriteMaterial({
           map: glowTex,
-          color: 0x00f0ff,
+          color: 0x6fc8ff,
           transparent: true,
           opacity: 0.9,
           blending: THREE.AdditiveBlending,
@@ -910,54 +905,51 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         group.add(coronaSprite);
       } else {
         // Realistic PBR Terrestrial Planet, Gas Giant, Moon, or Asteroid
-        const isEarth = b.id.toLowerCase().includes('earth') || b.color === '#38bdf8';
-        const isGas = b.type === 'gas_giant';
-
-        const stdParams: THREE.MeshStandardMaterialParameters = {
+        const air = getAtmosphere(b);
+        const bodyMat = new THREE.MeshStandardMaterial({
           map: texBundle.map,
-          bumpScale: isGas ? 0.04 : 0.18,
-          roughness: isEarth ? 0.55 : isGas ? 0.65 : 0.85,
-          metalness: isEarth ? 0.12 : 0.04,
-          emissive: isEarth ? new THREE.Color(0xffb74d) : new THREE.Color(b.color),
-          emissiveIntensity: isEarth ? 0.65 : 0.06,
-        };
-        if (texBundle.bumpMap) stdParams.bumpMap = texBundle.bumpMap;
-        if (texBundle.emissiveMap) stdParams.emissiveMap = texBundle.emissiveMap;
-        sphereMat = new THREE.MeshStandardMaterial(stdParams);
+          bumpMap: texBundle.bumpMap ?? null,
+          bumpScale: air ? 1.4 : 3.2,
+          roughnessMap: texBundle.roughnessMap ?? null,
+          roughness: 1,
+          metalness: 0,
+          emissive: texBundle.emissiveMap ? 0xffffff : 0x000000,
+          emissiveMap: texBundle.emissiveMap ?? null,
+          emissiveIntensity: 0.9,
+        });
+        applyPlanetShading(bodyMat, air ? air.color.clone().multiplyScalar(air.strength * 0.55) : null);
+        sphereMat = bodyMat;
 
         // Rotating 3D Cloud Layer for Earth-like worlds
         if (texBundle.cloudsMap) {
           const cloudMat = new THREE.MeshStandardMaterial({
             map: texBundle.cloudsMap,
             transparent: true,
-            opacity: 0.82,
-            roughness: 0.9,
+            roughness: 1,
             depthWrite: false,
           });
           clouds = new THREE.Mesh(sphereGeo, cloudMat);
-          clouds.scale.setScalar(1.028);
+          clouds.scale.setScalar(1.02);
           group.add(clouds);
         }
 
-        // Atmospheric Rayleigh Rim Glow for Terrestrial & Gas Giants
-        if (b.type === 'terrestrial' || b.type === 'gas_giant') {
-          const atmosMat = new THREE.MeshBasicMaterial({
-            color: new THREE.Color(b.color),
-            transparent: true,
-            opacity: 0.22,
-            side: THREE.BackSide,
-            blending: THREE.AdditiveBlending,
-            depthWrite: false,
-          });
-          atmosphere = new THREE.Mesh(sphereGeo, atmosMat);
-          atmosphere.scale.setScalar(1.14);
+        // Thin sunlit halo of scattered light around the limb
+        if (air) {
+          const glow = air.color.clone().multiplyScalar(air.strength);
+          atmosphere = new THREE.Mesh(sphereGeo, createAtmosphereMaterial(glow, air.shell, sunUniform));
+          atmosphere.scale.setScalar(air.shell);
           group.add(atmosphere);
         }
       }
 
-      const sphere = new THREE.Mesh(sphereGeo, sphereMat);
-      // Slight realistic axial tilt (e.g. 23.5 deg)
-      sphere.rotation.z = 0.32;
+      const sphere = new THREE.Mesh(b.type === 'asteroid' ? asteroidGeo : sphereGeo, sphereMat);
+      // Tilt is applied after spin, so the axis stays fixed in space while the planet turns
+      sphere.rotation.order = 'ZYX';
+      sphere.rotation.z = getAxialTilt(b);
+      if (clouds) {
+        clouds.rotation.order = 'ZYX';
+        clouds.rotation.z = sphere.rotation.z;
+      }
       group.add(sphere);
 
       // Orbit Trail 3D Line (pre-allocated Float32Array)
@@ -970,7 +962,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       const trailMat = new THREE.LineBasicMaterial({
         color: new THREE.Color(b.color),
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.38,
       });
       const trailLine = new THREE.Line(trailGeo, trailMat);
       trailLine.frustumCulled = false;
@@ -985,7 +977,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       const plumbMat = new THREE.LineBasicMaterial({
         color: new THREE.Color(b.color),
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.16,
       });
       const plumbLine = new THREE.Line(plumbGeo, plumbMat);
       plumbLine.frustumCulled = false;
@@ -994,6 +986,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       scene.add(group);
 
       return {
+        sunDir,
         group,
         sphere,
         clouds,
@@ -1088,6 +1081,18 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       }
       gridStateHash += activeWellCount * 100003;
 
+      shaderTime.value = (now / 1000) % 1000;
+      starField.position.copy(camera.position);
+      milkyWay.position.copy(camera.position);
+
+      // Heaviest luminous body lights the scene; otherwise fall back to a distant sun
+      let lightSource: CelestialBodyData | null = null;
+      for (const b of currentBodies) {
+        if (b.isDestroyed || (b.type !== 'star' && b.type !== 'hypergiant' && b.type !== 'black_hole')) continue;
+        if (!lightSource || b.mass > lightSource.mass) lightSource = b;
+      }
+      distantSun.intensity = lightSource ? 0 : 4.5;
+
       // A. Sync Celestial Body 3D Meshes
       const activeIds = new Set<string>();
       for (const b of currentBodies) {
@@ -1104,6 +1109,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         const drawPos = getVisualPosition(b, currentBodies, isHero);
         rec.group.position.set(drawPos.x, 0, drawPos.y);
         rec.group.scale.setScalar(vRadius);
+        if (lightSource && lightSource !== b) {
+          rec.sunDir.set(lightSource.position.x - drawPos.x, 0, lightSource.position.y - drawPos.y).normalize();
+        } else {
+          rec.sunDir.copy(distantSun.position);
+        }
 
         // Orient spacecraft nose along velocity vector or rotate planets
         if (b.type === 'spacecraft') {
@@ -1118,9 +1128,6 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         if (rec.clouds) {
           rec.clouds.rotation.y = b.spinAngle * 1.35;
         }
-        if (rec.accretionDisk) {
-          rec.accretionDisk.rotation.z = b.spinAngle * 2.5;
-        }
         if (rec.pulsarCone1 && rec.pulsarCone1.parent) {
           rec.pulsarCone1.parent.rotation.y = b.spinAngle * 4.0;
         }
@@ -1130,30 +1137,16 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           rec.lastRingState = true;
           const innerNorm = Math.max(1.25, b.rings.innerRadius / Math.max(0.1, b.radius));
           const outerNorm = Math.max(2.2, b.rings.outerRadius / Math.max(0.1, b.radius));
-          const rGeo = new THREE.RingGeometry(innerNorm, outerNorm, ringSegs);
-          // UV mapping for radial ring texture
-          const pos = rGeo.attributes.position;
-          const uvs = rGeo.attributes.uv;
-          for (let i = 0; i < pos.count; i++) {
-            const x = pos.getX(i);
-            const y = pos.getY(i);
-            const rNorm = Math.sqrt(x * x + y * y) / outerNorm;
-            uvs.setXY(i, 0.5 + (x / outerNorm) * 0.48, 0.5 + (y / outerNorm) * 0.48);
-            void rNorm;
-          }
-          rGeo.rotateX(-Math.PI * 0.42);
-          rGeo.rotateZ(0.22);
-
-          const rMat = new THREE.MeshStandardMaterial({
-            map: ringTex,
-            color: new THREE.Color(b.rings.color || '#fef08a'),
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.92,
-            roughness: 0.6,
-            depthWrite: false,
-          });
-          rec.ringMesh = new THREE.Mesh(rGeo, rMat);
+          rec.ringMesh = new THREE.Mesh(
+            createRadialRingGeometry(innerNorm, outerNorm, ringSegs),
+            createRingMaterial(
+              ringTex,
+              new THREE.Color(b.rings.color || '#fef08a').lerp(new THREE.Color(1, 1, 1), 0.75),
+              { value: rec.sunDir }
+            )
+          );
+          // Rings lie in the planet's equatorial plane
+          rec.ringMesh.rotation.z = rec.sphere.rotation.z;
           rec.group.add(rec.ringMesh);
         }
 
@@ -1542,6 +1535,16 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       if (cameraFollowRef.current && selectedBody && !selectedBody.isDestroyed) {
         camState.desiredTarget.set(selectedBody.position.x, 0, selectedBody.position.y);
       }
+      // Never let the camera end up inside the body it is looking at
+      for (const b of currentBodies) {
+        if (b.isDestroyed) continue;
+        const bodyRadius = getVisualRadius(b, heroScaleRef.current);
+        const dx = b.position.x - camState.desiredTarget.x;
+        const dz = b.position.y - camState.desiredTarget.z;
+        if (dx * dx + dz * dz < bodyRadius * bodyRadius) {
+          camState.desiredDistance = Math.max(camState.desiredDistance, bodyRadius * 2.2);
+        }
+      }
 
       // Smooth damping interpolation
       const lerpFactor = 0.12;
@@ -1761,8 +1764,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       }
       activeExplosionsRef.current = [];
 
-      starGeo.dispose();
-      starMat.dispose();
+      disposeObjectResources(starField);
+      disposeObjectResources(milkyWay);
+      asteroidGeo.dispose();
       gridGeo.dispose();
       gridSurfaceMat.dispose();
       gridWireMat.dispose();
