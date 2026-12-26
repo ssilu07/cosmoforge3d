@@ -27,6 +27,7 @@ import { PaywallModal } from './components/PaywallModal';
 import { SimulatedAdModal } from './components/SimulatedAdModal';
 import { useMonetization } from './monetization/MonetizationContext';
 import { REAL_MISSIONS } from './data/realMissions';
+import { createSolarSystem, realFactsFor } from './data/solarSystem';
 import {
   buildShareableUniverse,
   decodeUniverseState,
@@ -48,10 +49,10 @@ import { BODY_TYPE_NAMES, bodyName, getLanguage, Message, msg, useT } from './i1
 import { Sparkles } from 'lucide-react';
 
 const BURN_NAMES: Record<DeltaVDirection, string> = {
-  prograde: 'Prograde',
-  retrograde: 'Retrograde',
-  radial_out: 'Radial Out',
-  radial_in: 'Radial In',
+  prograde: 'Speed Up',
+  retrograde: 'Slow Down',
+  radial_out: 'Push Outward',
+  radial_in: 'Pull Inward',
 };
 
 declare global {
@@ -84,7 +85,9 @@ export const App: React.FC = () => {
   const [isPaused, setIsPaused] = useState<boolean>(false);
   const [timeScale, setTimeScale] = useState<number>(1.0);
   const [showTrajectories, setShowTrajectories] = useState<boolean>(true);
-  const [showSpacetimeGrid, setShowSpacetimeGrid] = useState<boolean>(true);
+  // The Solar System opens as plain space; the grid appears with the gravity view
+  const [showSpacetimeGrid, setShowSpacetimeGrid] = useState<boolean>(false);
+  const isGridAutoRef = useRef<boolean>(false);
   const [showVelocityVectors, setShowVelocityVectors] = useState<boolean>(false);
   const [showHabitableZone, setShowHabitableZone] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -262,97 +265,7 @@ export const App: React.FC = () => {
 
   // Initialize Standard 3D Solar System with Golden-Angle Orbital Distribution
   const initSolarSystem = () => {
-    const G = 1.0;
-    const mSun = 10000.0;
-
-    const createPlanet = (
-      id: string,
-      name: string,
-      type: BodyType,
-      mass: number,
-      radius: number,
-      dist: number,
-      angle: number,
-      color: string,
-      temp: number
-    ): CelestialBodyData => {
-      const vCirc = Math.sqrt((G * mSun) / dist);
-      const px = Math.cos(angle) * dist;
-      const py = Math.sin(angle) * dist;
-      const vx = -Math.sin(angle) * vCirc;
-      const vy = Math.cos(angle) * vCirc;
-
-      // Pre-populate 45 trail points along the orbital arc so 3D tracks show immediately
-      const trail: Vector2D[] = [];
-      for (let i = 45; i >= 1; i--) {
-        const pastAngle = angle - i * 0.045;
-        trail.push({
-          x: Math.cos(pastAngle) * dist,
-          y: Math.sin(pastAngle) * dist,
-        });
-      }
-
-      return {
-        id,
-        name,
-        type,
-        mass,
-        radius,
-        position: { x: px, y: py },
-        velocity: { x: vx, y: vy },
-        color,
-        trail,
-        temperature: temp,
-        coreFuel: 0,
-        spinAngle: Math.random() * Math.PI,
-        spinSpeed: 0.45,
-        isDestroyed: false,
-      };
-    };
-
-    const initialBodies: CelestialBodyData[] = [
-      // Sun
-      {
-        id: 'sun',
-        name: 'Sun',
-        type: 'star',
-        mass: mSun,
-        radius: 9.5,
-        position: { x: 0, y: 0 },
-        velocity: { x: 0, y: 0 },
-        color: '#f59e0b',
-        trail: [],
-        temperature: 5778,
-        coreFuel: 1.0,
-        spinAngle: 0,
-        spinSpeed: 0.12,
-        isDestroyed: false,
-      },
-      createPlanet('mercury', 'Mercury', 'terrestrial', 0.055, 0.85, 34.0, 0.4, '#94a3b8', 440),
-      createPlanet('venus', 'Venus', 'terrestrial', 0.815, 1.25, 54.0, 2.1, '#eab308', 737),
-      createPlanet('earth', 'Earth', 'terrestrial', 8.0, 1.45, 82.0, -0.75, '#38bdf8', 288),
-      createPlanet('mars', 'Mars', 'terrestrial', 0.5, 0.75, 114.0, 1.15, '#ef4444', 210),
-      createPlanet('jupiter', 'Jupiter', 'gas_giant', 24.0, 3.8, 162.0, -2.35, '#fb923c', 165),
-      createPlanet('saturn', 'Saturn', 'gas_giant', 12.0, 3.2, 224.0, 0.35, '#fde047', 134),
-    ];
-
-    // Add Moon to Earth on an orbit that is stable against the Sun's tides
-    const moon = engine.createStableMoon(initialBodies[3], initialBodies, {
-      id: 'moon',
-      name: 'Moon',
-      color: '#cbd5e1',
-    });
-    if (moon) initialBodies.push(moon);
-
-    // Add Saturn 3D Rings
-    const saturn = initialBodies[6];
-    saturn.rings = {
-      innerRadius: saturn.radius * 1.4,
-      outerRadius: saturn.radius * 2.8,
-      color: '#fef08a',
-    };
-
-    loadBodies(initialBodies);
+    loadBodies(createSolarSystem(engine));
     setSelectedBodyId(window.innerWidth >= 1024 ? 'earth' : null);
   };
 
@@ -511,6 +424,9 @@ export const App: React.FC = () => {
     setIsSlingshotActive(false);
 
     const desktopView = window.innerWidth >= 1024;
+    isGridAutoRef.current = false;
+    setShowSpacetimeGrid(newMode !== 'solar_system');
+    setShowHabitableZone(false);
 
     if (newMode === 'solar_system') {
       initSolarSystem();
@@ -553,6 +469,20 @@ export const App: React.FC = () => {
       setTimeScale(1.0);
     }
   };
+
+  // In the Solar System the grid comes and goes with the gravity view, unless the player set it
+  const handleGravityView = useCallback((active: boolean) => {
+    if (modeRef.current !== 'solar_system') return;
+    if (active) {
+      setShowSpacetimeGrid((shown) => {
+        if (!shown) isGridAutoRef.current = true;
+        return true;
+      });
+    } else if (isGridAutoRef.current) {
+      isGridAutoRef.current = false;
+      setShowSpacetimeGrid(false);
+    }
+  }, []);
 
   // Slingshot Launch Handler (stabilized with useCallback for React.memo(SpacetimeCanvas))
   const handleSlingshotLaunch = useCallback((pos: Vector2D, vel: Vector2D) => {
@@ -657,7 +587,7 @@ export const App: React.FC = () => {
       setSelectedBodyId(id);
     }
     audio.playLaunchBurst();
-    triggerEventToast(t('🚀 Launched {name} into 3D Spacetime!', { name: bodyName(launchedName) }));
+    triggerEventToast(t('🚀 Launched {name}!', { name: bodyName(launchedName) }));
   }, [selectedPreset, isMobile, mode, audio, triggerEventToast]);
 
   // Interactive Orbital Thrusters (Absolute or Relative-to-Target Δv Burns)
@@ -715,9 +645,9 @@ export const App: React.FC = () => {
       });
       audio.playLaunchBurst();
       triggerEventToast(
-        t('🔥 {direction} burn ({dv} km/s Δv)', {
+        t('🔥 {name}: {direction}', {
+          name: bodyName(bodiesRef.current.find((b) => b.id === bodyId)?.name ?? ''),
           direction: t(BURN_NAMES[direction]),
-          dv: dvMag.toFixed(2),
         })
       );
     },
@@ -762,7 +692,7 @@ export const App: React.FC = () => {
         )
       );
       audio.playLaunchBurst();
-      triggerEventToast(t('🎯 Orbit circularized (Δv = {dv} km/s)!', { dv: spentDv.toFixed(2) }));
+      triggerEventToast(t('🎯 The orbit is round now'));
     },
     [audio, engine]
   );
@@ -824,7 +754,7 @@ export const App: React.FC = () => {
         prev.map((b) => (b.id === target.id ? { ...b, isDestroyed: true } : b))
       );
       setSelectedBodyId(null);
-      triggerEventToast(t('💥 Cataclysmic detonation shattered {name}!', { name: bodyName(target.name) }));
+      triggerEventToast(t('💥 {name} blew up!', { name: bodyName(target.name) }));
     }
   };
 
@@ -887,7 +817,7 @@ export const App: React.FC = () => {
               },
             ]);
             triggerEventToast(
-              t('💥 Cataclysmic Impact: {small} collided & merged into {big}!', {
+              t('💥 {small} crashed into {big}!', {
                 small: bodyName(secondary.name),
                 big: bodyName(primary.name),
               })
@@ -1162,6 +1092,9 @@ export const App: React.FC = () => {
         hideHudLabels={isDirectorMode && directorHideLabels}
         showHabitableZone={showHabitableZone}
         showRocheOverlay={mode === 'labs' && labIndex === 2}
+        isSolarSystem={mode === 'solar_system'}
+        onGravityView={handleGravityView}
+        isLowerHalfCovered={isMobile && !isDirectorMode && Boolean(selectedBody)}
       />
 
       {/* Live Cosmic Event Toast Notification */}
@@ -1185,7 +1118,10 @@ export const App: React.FC = () => {
             showTrajectories={showTrajectories}
             onToggleTrajectories={() => setShowTrajectories((prev) => !prev)}
             showSpacetimeGrid={showSpacetimeGrid}
-            onToggleSpacetimeGrid={() => setShowSpacetimeGrid((prev) => !prev)}
+            onToggleSpacetimeGrid={() => {
+              isGridAutoRef.current = false;
+              setShowSpacetimeGrid((prev) => !prev);
+            }}
             showVelocityVectors={showVelocityVectors}
             onToggleVelocityVectors={() => setShowVelocityVectors((prev) => !prev)}
             showHabitableZone={showHabitableZone}
@@ -1240,6 +1176,7 @@ export const App: React.FC = () => {
 
           <TelemetryInspector
             selectedBody={selectedBody}
+            realFacts={mode === 'solar_system' && selectedBody ? realFactsFor(selectedBody) : null}
             dominantAttractor={dominantAttractor}
             conic={conic}
             habitability={habitability}
@@ -1380,7 +1317,7 @@ export const App: React.FC = () => {
         isOpen={isTourOpen && !isShareOpen && !isDirectorMode}
         onComplete={() => {
           setIsTourOpen(false);
-          triggerEventToast(t("🚀 You're ready! Tap Forge or swipe to bend spacetime."));
+          triggerEventToast(t("🚀 You're ready! Swipe to look around, or tap a planet."));
         }}
         onSkip={() => setIsTourOpen(false)}
       />

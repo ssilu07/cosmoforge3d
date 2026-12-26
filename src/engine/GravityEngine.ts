@@ -672,7 +672,7 @@ export class GravityEngine {
       return {
         score: inZone ? 22 : 6,
         status: 'No Surface',
-        label: inZone ? 'Gas Giant (Habitable Moons Possible)' : 'Gas Giant (No Solid Surface)',
+        label: inZone ? 'No solid ground, but its moons might suit life' : 'No solid ground to stand on',
         tempKelvin,
         tempCelsius,
         hzInner: hz?.inner ?? null,
@@ -704,15 +704,15 @@ export class GravityEngine {
     const score = Math.round(Math.max(0, Math.min(100, thermalScore * massFactor)));
 
     let status: HabitabilityAssessment['status'] = 'Habitable';
-    let label = 'Liquid Water Zone';
+    let label = 'Liquid water is possible';
     if (tempKelvin > 325) {
       status = 'Too Hot';
-      label = tempKelvin > 500 ? 'Molten / Runaway Greenhouse' : 'Too Hot (Surface Boiling)';
+      label = tempKelvin > 500 ? 'Far too hot for water' : 'Water would boil away';
     } else if (tempKelvin < 260) {
       status = 'Frozen';
-      label = tempKelvin < 150 ? 'Cryogenic Ice World' : 'Frozen (Sub-Zero)';
+      label = tempKelvin < 150 ? 'Deep-frozen world' : 'Water would freeze';
     } else if (body.type === 'moon') {
-      label = 'Temperate Exomoon';
+      label = 'A mild moon, like Earth in temperature';
     }
 
     return {

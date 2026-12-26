@@ -50,15 +50,15 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
     sublabel: string;
     color: string;
   }[] = [
-    { type: 'asteroid', sublabel: '0.001 M⊕', color: '#94a3b8' },
-    { type: 'moon', sublabel: '0.012 M⊕', color: '#cbd5e1' },
-    { type: 'spacecraft', sublabel: '0.0001 M⊕', color: '#fbbf24' },
-    { type: 'terrestrial', sublabel: '1.0 M⊕', color: '#38bdf8' },
-    { type: 'gas_giant', sublabel: '318 M⊕', color: '#fbbf24' },
-    { type: 'star', sublabel: '1,000 M⊕', color: '#f59e0b' },
-    { type: 'hypergiant', sublabel: '25,000 M⊕', color: '#3b82f6' },
-    { type: 'pulsar', sublabel: '1,800 M⊕', color: '#00f0ff' },
-    { type: 'black_hole', sublabel: '50,000 M⊕', color: '#8b5cf6' },
+    { type: 'asteroid', sublabel: 'Tiny rock', color: '#94a3b8' },
+    { type: 'moon', sublabel: 'Small and grey', color: '#cbd5e1' },
+    { type: 'spacecraft', sublabel: 'Very light', color: '#fbbf24' },
+    { type: 'terrestrial', sublabel: 'Rock and water', color: '#38bdf8' },
+    { type: 'gas_giant', sublabel: 'Huge, with rings', color: '#fbbf24' },
+    { type: 'star', sublabel: 'Like our Sun', color: '#f59e0b' },
+    { type: 'hypergiant', sublabel: 'Giant blue star', color: '#3b82f6' },
+    { type: 'pulsar', sublabel: 'Spins very fast', color: '#00f0ff' },
+    { type: 'black_hole', sublabel: 'Pulls the hardest', color: '#8b5cf6' },
   ];
 
   // Dismiss mobile overlay drawer on Escape key
@@ -87,7 +87,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
       <aside
         id="celestial-forge-drawer"
         data-tour="forge-drawer"
-        aria-label={t('Celestial Forge')}
+        aria-label={t('Add Objects')}
         onMouseDown={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
         style={{
@@ -102,15 +102,14 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
           <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-800/80">
             <div className="flex items-center gap-2">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-300">
-                {t('Celestial Forge')}
+                {t('Add Objects')}
               </span>
-              <span className="text-[10px] text-cyan-400 font-mono font-medium">{t('True 3D')}</span>
             </div>
             {onClose && (
               <button
                 type="button"
                 onClick={onClose}
-                aria-label={t('Close Celestial Forge Drawer')}
+                aria-label={t('Close the add menu')}
                 className="lg:hidden min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition"
               >
                 <X className="w-4 h-4" aria-hidden="true" />
@@ -134,7 +133,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
             }`}
           >
             <Crosshair className={`w-4 h-4 ${isSlingshotActive ? 'animate-spin' : ''}`} aria-hidden="true" />
-            <span>{isSlingshotActive ? t('Slingshot Active (Drag Grid)') : t('Activate 3D Slingshot')}</span>
+            <span>{isSlingshotActive ? t('Slingshot On: drag to launch') : t('Turn On Slingshot')}</span>
           </button>
 
           {/* 3D Celestial Icons Grid */}
@@ -146,7 +145,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
                   <Icon3D
                     type={preset.type}
                     label={t(BODY_TYPE_NAMES[preset.type])}
-                    sublabel={preset.sublabel}
+                    sublabel={t(preset.sublabel)}
                     color={preset.color}
                     isSelected={selectedPreset === preset.type}
                     isActive={iconsActive}
@@ -212,7 +211,7 @@ export const CelestialDrawer: React.FC<CelestialDrawerProps> = ({
             </div>
             <div className="flex justify-between">
               <span>{t('Tap Planet:')}</span>
-              <span className="text-cyan-300 font-mono">{t('Inspect Telemetry')}</span>
+              <span className="text-cyan-300 font-mono">{t('See its facts')}</span>
             </div>
           </div>
 

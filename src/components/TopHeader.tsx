@@ -151,7 +151,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               onClick={onToggleDrawer}
               aria-expanded={isDrawerOpen}
               aria-controls="celestial-forge-drawer"
-              aria-label={isDrawerOpen ? t('Close Celestial Forge Drawer') : t('Open Celestial Forge Drawer')}
+              aria-label={isDrawerOpen ? t('Close the add menu') : t('Open the add menu')}
               className={`lg:hidden flex items-center gap-1 px-2 py-1.5 min-h-[34px] rounded-xl text-[11px] font-bold border transition shrink-0 ${
                 isDrawerOpen
                   ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
@@ -159,7 +159,7 @@ export const TopHeader: React.FC<TopHeaderProps> = ({
               }`}
             >
               <Layers className="w-3.5 h-3.5 text-cyan-400" aria-hidden="true" />
-              <span>{t('Forge')}</span>
+              <span>{t('Add')}</span>
             </button>
           )}
 

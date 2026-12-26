@@ -16,7 +16,7 @@ export interface PlanetTextureBundle {
 }
 
 type RGB = [number, number, number];
-type Surface = 'earth' | 'ocean_world' | 'mars' | 'venus' | 'jupiter' | 'saturn' | 'star' | 'moon' | 'mercury' | 'rock';
+type Surface = 'earth' | 'ocean_world' | 'mars' | 'venus' | 'jupiter' | 'saturn' | 'uranus' | 'neptune' | 'star' | 'moon' | 'mercury' | 'rock';
 
 const textureCache = new Map<string, PlanetTextureBundle>();
 const singleCache = new Map<string, THREE.CanvasTexture>();
@@ -392,6 +392,30 @@ function paintGasGiant(w: number, h: number, saturn: boolean, detail: number): P
   return { map: color.toTexture(true) };
 }
 
+/** Uranus and Neptune: calm, hazy methane skies with only faint bands. */
+function paintIceGiant(w: number, h: number, neptune: boolean, detail: number): PlanetTextureBundle {
+  const color = new Layer(w, h, neptune ? '#4a78c8' : '#9fd6da');
+  paintSphere(w, h, [color], (i, x, y, z, lon, lat) => {
+    const warp = fbm(x * 2 + 3, y * 6 + 3, z * 2 + 3, 3) - 0.5;
+    const band = 0.5 + 0.5 * Math.sin((lat + warp * 14) * (neptune ? 0.16 : 0.11));
+    const haze = smoothstep(35, 85, Math.abs(lat));
+    let rgb: RGB = neptune
+      ? blend([58, 104, 190], [96, 146, 218], band)
+      : blend([104, 176, 190], [128, 194, 202], band);
+    rgb = blend(rgb, neptune ? [48, 84, 160] : [158, 204, 208], haze * (neptune ? 0.6 : 0.7));
+    if (neptune) {
+      const dx = (lon - 40) / 13;
+      const dy = (lat + 20) / 6;
+      rgb = blend(rgb, [34, 62, 128], smoothstep(1.1, 0.5, Math.sqrt(dx * dx + dy * dy)) * 0.7);
+      // Thin bright methane clouds, stretched by the wind
+      const wisp = fbm(x * 4 + 21, y * 34 + 21, z * 4 + 21, detail);
+      rgb = blend(rgb, [226, 238, 250], smoothstep(0.66, 0.8, wisp) * smoothstep(65, 30, Math.abs(lat)) * 0.7);
+    }
+    color.set(i, rgb[0], rgb[1], rgb[2]);
+  });
+  return { map: color.toTexture(true) };
+}
+
 function paintStar(w: number, h: number, blue: boolean, detail: number): PlanetTextureBundle {
   const color = new Layer(w, h, blue ? '#8fb8ff' : '#f59a34');
   paintSphere(w, h, [color], (i, x, y, z, _lon, lat) => {
@@ -469,6 +493,8 @@ function paintCratered(w: number, h: number, kind: 'moon' | 'mercury' | 'rock', 
 
 function classify(id: string, type: BodyType, baseColor: string): Surface {
   if (type === 'star' || type === 'hypergiant') return 'star';
+  if (type === 'gas_giant' && id === 'uranus') return 'uranus';
+  if (type === 'gas_giant' && id === 'neptune') return 'neptune';
   if (type === 'gas_giant') return id.includes('saturn') || baseColor === '#fde047' ? 'saturn' : 'jupiter';
   if (type === 'moon') return 'moon';
   if (type === 'terrestrial') {
@@ -517,6 +543,10 @@ export function getPlanetTextures(id: string, type: BodyType, baseColor: string)
       case 'jupiter':
       case 'saturn':
         bundle = paintGasGiant(w, h, surface === 'saturn', detail);
+        break;
+      case 'uranus':
+      case 'neptune':
+        bundle = paintIceGiant(w, h, surface === 'neptune', detail);
         break;
       case 'star':
         bundle = paintStar(w, h, isBlueStar, detail);

@@ -253,7 +253,7 @@ export const Icon3D: React.FC<Icon3DProps> = React.memo(({
       onMouseUp={() => setIsPressed(false)}
       onTouchStart={() => setIsPressed(true)}
       onTouchEnd={() => setIsPressed(false)}
-      className={`group relative flex flex-col items-center p-2 rounded-xl border transition-all duration-200 select-none ${
+      className={`group relative w-full flex flex-col items-center p-2 rounded-xl border transition-all duration-200 select-none ${
         isSelected
           ? 'bg-cyan-950/40 border-pulsar shadow-[0_0_15px_rgba(0,240,255,0.4)] scale-105'
           : 'bg-slate-900/60 border-slate-800 hover:border-slate-600 hover:bg-slate-800/50'
@@ -276,7 +276,7 @@ export const Icon3D: React.FC<Icon3DProps> = React.memo(({
       <span className="text-xs font-semibold text-slate-200 mt-1 tracking-tight">
         {label}
       </span>
-      <span className="text-[10px] text-slate-400 font-mono">{sublabel}</span>
+      <span className="text-[10px] text-slate-400 text-center">{sublabel}</span>
     </button>
   );
 });

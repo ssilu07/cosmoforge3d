@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { GUIDED_LABS } from '../components/GuidedLabsOverlay';
 import { PUZZLE_MISSIONS } from '../components/PuzzleOverlay';
 import { MONETIZATION_CONFIG } from '../monetization/config';
+import { REAL_FACTS } from '../data/solarSystem';
 import { BODY_TYPE_NAMES, bodyName, msg, setLanguage, t } from '../i18n';
 import { HI } from '../i18n/hi';
 
@@ -41,11 +42,17 @@ describe('Hindi', () => {
       ...GUIDED_LABS.flatMap((l) => [l.title, l.shortTitle, l.description]),
       ...[...PUZZLE_MISSIONS, ...GUIDED_LABS].flatMap((x) => x.setup().map((b) => b.name)),
       ...Object.values(BODY_TYPE_NAMES),
+      ...Object.values(REAL_FACTS).map((f) => f.fact),
+      ...['Mercury', 'Venus', 'Uranus', 'Neptune', 'Round', 'Oval', 'Flying away'],
+      ...['Gentle', 'Medium', 'Strong', 'Max', 'Speed Up', 'Slow Down', 'Push Outward', 'Pull Inward'],
+      ...['Tiny rock', 'Small and grey', 'Very light', 'Rock and water', 'Huge, with rings', 'Like our Sun'],
+      ...['Giant blue star', 'Spins very fast', 'Pulls the hardest'],
+      ...['{n} hours', '{n} days', '{n} years'],
       ...[proUnlock, proMonthly].flatMap((p) => [p.title, p.subtitle, p.badge]),
       ...['Habitable', 'Too Hot', 'Frozen', 'No Surface'],
-      ...['Liquid Water Zone', 'Molten / Runaway Greenhouse', 'Too Hot (Surface Boiling)'],
-      ...['Cryogenic Ice World', 'Frozen (Sub-Zero)', 'Temperate Exomoon'],
-      ...['Gas Giant (Habitable Moons Possible)', 'Gas Giant (No Solid Surface)'],
+      ...['Liquid water is possible', 'Far too hot for water', 'Water would boil away'],
+      ...['Deep-frozen world', 'Water would freeze', 'A mild moon, like Earth in temperature'],
+      ...['No solid ground, but its moons might suit life', 'No solid ground to stand on'],
       ...['Circular', 'Elliptical', 'Parabolic', 'Hyperbolic'],
     ];
     expect(texts.filter((text) => !HI[text])).toEqual([]);

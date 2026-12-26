@@ -90,6 +90,12 @@ interface SpacetimeCanvasProps {
   hideHudLabels?: boolean;
   showHabitableZone?: boolean;
   showRocheOverlay?: boolean;
+  /** Draws each planet's whole orbit and frames the camera on the full system */
+  isSolarSystem?: boolean;
+  /** The info panel covers the lower part of the screen, so centre the scene above it */
+  isLowerHalfCovered?: boolean;
+  /** Called when the gravity view is entered or left */
+  onGravityView?: (active: boolean) => void;
 }
 
 /** Axial tilt in radians, matching the real planets where we know them. */
@@ -97,6 +103,8 @@ function getAxialTilt(b: CelestialBodyData): number {
   const id = b.id.toLowerCase();
   if (id.includes('mercury') || id.includes('venus')) return 0.03;
   if (id.includes('jupiter')) return 0.055;
+  if (id === 'uranus') return 1.71;
+  if (id === 'neptune') return 0.49;
   if (id.includes('mars')) return 0.44;
   if (id.includes('earth')) return 0.41;
   if (b.type === 'star' || b.type === 'hypergiant') return 0.13;
@@ -107,6 +115,8 @@ function getAxialTilt(b: CelestialBodyData): number {
 /** Air colour and how strongly it shows, or null for airless bodies. */
 function getAtmosphere(b: CelestialBodyData): { color: THREE.Color; strength: number; shell: number } | null {
   const id = b.id.toLowerCase();
+  if (id === 'uranus') return { color: new THREE.Color(0.55, 0.88, 0.92), strength: 0.4, shell: 1.03 };
+  if (id === 'neptune') return { color: new THREE.Color(0.35, 0.58, 1.0), strength: 0.5, shell: 1.03 };
   if (b.type === 'gas_giant') return { color: new THREE.Color(0.9, 0.72, 0.5), strength: 0.28, shell: 1.025 };
   if (b.type !== 'terrestrial' || id.includes('mercury')) return null;
   if (id.includes('mars') || b.color === '#ef4444') return { color: new THREE.Color(0.85, 0.5, 0.32), strength: 0.3, shell: 1.03 };
@@ -164,6 +174,9 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
   hideHudLabels = false,
   showHabitableZone = false,
   showRocheOverlay = false,
+  isSolarSystem = false,
+  isLowerHalfCovered = false,
+  onGravityView,
 }, ref) => {
   const t = useT();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -213,6 +226,13 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
   const showRocheRef = useRef<boolean>(showRocheOverlay);
   showRocheRef.current = showRocheOverlay;
+
+  const isSolarRef = useRef<boolean>(isSolarSystem);
+  isSolarRef.current = isSolarSystem;
+
+  const isLowerHalfCoveredRef = useRef<boolean>(isLowerHalfCovered);
+  isLowerHalfCoveredRef.current = isLowerHalfCovered;
+  const viewShiftRef = useRef<number>(0);
 
   // 3D Spherical Orbit Camera State
   const camSphericalRef = useRef({
@@ -296,15 +316,34 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     [getVisualRadius]
   );
 
+  /** Moves in close on a body, from its sunlit side. */
+  const frameCloseUp = useCallback((b: CelestialBodyData) => {
+    const cam = camSphericalRef.current;
+    const radius = getVisualRadius(b, heroScaleRef.current);
+    const portrait = window.innerHeight > window.innerWidth;
+    cam.desiredDistance = Math.max(portrait ? 26 : 18, radius * (portrait ? 11 : 6.5));
+    cam.desiredPitch = 0.42;
+    const star = bodiesRef.current.find((o) => !o.isDestroyed && (o.type === 'star' || o.type === 'hypergiant'));
+    if (!star || star.id === b.id) return;
+    const sunward = Math.atan2(star.position.x - b.position.x, star.position.y - b.position.y) + 0.75;
+    // Turn the short way round
+    const turn = sunward - cam.desiredYaw;
+    cam.desiredYaw += Math.atan2(Math.sin(turn), Math.cos(turn));
+  }, [getVisualRadius]);
+
   // Camera Preset Switcher
   const applyCameraPreset = useCallback((preset: 'cinema' | 'funnel' | 'top' | 'closeup') => {
     setActiveCamPreset(preset);
+    onGravityView?.(preset === 'funnel');
+    // Narrow screens need to stand further back to fit the same orbits
+    const portrait = window.innerHeight > window.innerWidth;
+    const solarDistance = portrait ? 420 : 300;
     const cam = camSphericalRef.current;
     if (preset === 'cinema') {
       setCameraFollow(false);
       cam.desiredPitch = 0.62; // ~35 deg 3D angle
       cam.desiredYaw = -0.55;
-      cam.desiredDistance = 235;
+      cam.desiredDistance = isSolarRef.current ? solarDistance : 235;
       cam.desiredTarget.set(0, 0, 0);
     } else if (preset === 'funnel') {
       setCameraFollow(false);
@@ -316,7 +355,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       setCameraFollow(false);
       cam.desiredPitch = 1.52; // ~87 deg overhead map view
       cam.desiredYaw = 0;
-      cam.desiredDistance = 310;
+      cam.desiredDistance = isSolarRef.current ? solarDistance * 1.6 : 310;
       cam.desiredTarget.set(0, 0, 0);
     } else if (preset === 'closeup') {
       setCameraFollow(true);
@@ -324,13 +363,13 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         bodiesRef.current.find((b) => b.id === selectedIdRef.current) ||
         bodiesRef.current[3] ||
         bodiesRef.current[0];
-      if (sel) {
-        const vRad = getVisualRadius(sel, heroScaleRef.current);
-        cam.desiredPitch = 0.42;
-        cam.desiredDistance = Math.max(18, vRad * 6.5);
-      }
+      if (sel) frameCloseUp(sel);
     }
-  }, [getVisualRadius]);
+  }, [frameCloseUp, onGravityView]);
+
+  useEffect(() => {
+    applyCameraPreset('cinema');
+  }, [isSolarSystem, applyCameraPreset]);
 
   // Draw composite frame (WebGL 3D + optional HUD + cinematic caption / watermark) onto a 2D canvas
   const drawCompositeFrame = useCallback(
@@ -680,6 +719,72 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     ghostLine.frustumCulled = false;
     scene.add(ghostLine);
 
+    // Whole-orbit lines for the Solar System, one per planet
+    const ORBIT_POINTS = 181;
+    const orbitLines = new Map<string, { line: THREE.Line; attr: THREE.BufferAttribute; arr: Float32Array }>();
+    const updateOrbitLines = (all: CelestialBodyData[], selectedId: string | null, refresh: boolean) => {
+      const shown = isSolarRef.current && showTrajRef.current;
+      const center = all[0];
+      const live = new Set<string>();
+      if (shown && center) {
+        for (let n = 1; n < all.length; n++) {
+          const b = all[n];
+          if (b.isDestroyed || b.type === 'moon') continue;
+          live.add(b.id);
+          let rec = orbitLines.get(b.id);
+          if (!rec) {
+            const arr = new Float32Array(ORBIT_POINTS * 3);
+            const attr = new THREE.BufferAttribute(arr, 3);
+            attr.setUsage(THREE.DynamicDrawUsage);
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', attr);
+            const line = new THREE.Line(
+              geo,
+              new THREE.LineBasicMaterial({ color: new THREE.Color(b.color), transparent: true, depthWrite: false })
+            );
+            line.frustumCulled = false;
+            scene.add(line);
+            rec = { line, attr, arr };
+            orbitLines.set(b.id, rec);
+          } else if (!refresh) continue;
+
+          (rec.line.material as THREE.LineBasicMaterial).opacity = b.id === selectedId ? 0.85 : 0.34;
+          const rx = b.position.x - center.position.x;
+          const ry = b.position.y - center.position.y;
+          const vx = b.velocity.x - center.velocity.x;
+          const vy = b.velocity.y - center.velocity.y;
+          const mu = engine.G * (center.mass + b.mass);
+          const r = Math.hypot(rx, ry);
+          const v2 = vx * vx + vy * vy;
+          const a = 1 / (2 / r - v2 / mu);
+          const rv = rx * vx + ry * vy;
+          const ex = ((v2 - mu / r) * rx - rv * vx) / mu;
+          const ey = ((v2 - mu / r) * ry - rv * vy) / mu;
+          const e = Math.hypot(ex, ey);
+          // Escaping bodies have no closed orbit to draw
+          rec.line.visible = Number.isFinite(a) && a > 0 && a < 2000 && e < 0.98;
+          if (!rec.line.visible) continue;
+          const ux = e > 1e-6 ? ex / e : 1;
+          const uy = e > 1e-6 ? ey / e : 0;
+          const minor = a * Math.sqrt(1 - e * e);
+          for (let i = 0; i < ORBIT_POINTS; i++) {
+            const angle = (i / (ORBIT_POINTS - 1)) * Math.PI * 2;
+            const along = a * (Math.cos(angle) - e);
+            const across = minor * Math.sin(angle);
+            rec.arr[i * 3] = center.position.x + ux * along - uy * across;
+            rec.arr[i * 3 + 2] = center.position.y + uy * along + ux * across;
+          }
+          rec.attr.needsUpdate = true;
+        }
+      }
+      for (const [id, rec] of orbitLines) {
+        if (live.has(id)) continue;
+        scene.remove(rec.line);
+        disposeObjectResources(rec.line);
+        orbitLines.delete(id);
+      }
+    };
+
     const slingPositions = new Float32Array(MAX_SLING_STEPS * 3);
     const slingPosAttr = new THREE.BufferAttribute(slingPositions, 3);
     slingPosAttr.setUsage(THREE.DynamicDrawUsage);
@@ -1027,6 +1132,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
     const tmpProjVec = new THREE.Vector3();
     const tmpProjOut = { x: 0, y: 0, visible: false };
     const labelWidthCache = new Map<string, number>();
+    const drawnLabels: { x: number; y: number; w: number }[] = [];
 
     // Scratch arrays & throttle state for spacetime grid & trajectory prediction
     let frameCounter = 0;
@@ -1399,6 +1505,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         exp.flashLight.intensity = Math.max(0, (1.0 - progress * 2.0) * 8.0);
       }
 
+      updateOrbitLines(currentBodies, selectedId, frameCounter % 6 === 0);
+
       // D. Update Forward Predicted Trajectory 3D Curve (zero-allocation, throttled & cached)
       const selectedBody =
         currentBodies.find((b) => b.id === selectedId) || currentBodies[3] || currentBodies[1] || currentBodies[0];
@@ -1549,7 +1657,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
       }
 
       // Smooth damping interpolation
-      const lerpFactor = 0.12;
+      // Time-based, so slow phones reach the target just as quickly
+      const lerpFactor = 1 - Math.exp(-dt * 7.5);
       camState.yaw += (camState.desiredYaw - camState.yaw) * lerpFactor;
       camState.pitch += (camState.desiredPitch - camState.pitch) * lerpFactor;
       camState.distance += (camState.desiredDistance - camState.distance) * lerpFactor;
@@ -1563,6 +1672,16 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
 
       camera.position.set(camX, camY, camZ);
       camera.lookAt(camState.target);
+
+      const shiftGoal = isLowerHalfCoveredRef.current ? 0.15 : 0;
+      if (Math.abs(shiftGoal - viewShiftRef.current) > 0.0005 || shiftGoal > 0) {
+        viewShiftRef.current += (shiftGoal - viewShiftRef.current) * lerpFactor;
+        const { clientWidth: vw, clientHeight: vh } = renderer.domElement;
+        camera.setViewOffset(vw, vh, 0, viewShiftRef.current * vh, vw, vh);
+      } else if (viewShiftRef.current !== 0) {
+        viewShiftRef.current = 0;
+        camera.clearViewOffset();
+      }
 
       // Render 3D WebGL Scene
       renderer.render(scene, camera);
@@ -1590,15 +1709,18 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         };
 
         // 1. Periapsis (Pe) & Apoapsis (Ap) Markers along Forward Trajectory (using cached values)
-        if (showTrajRef.current && lastHasApsides) {
+        // A nearly round orbit has no meaningful closest or farthest point
+        const isOval = lastApoDist - lastPeriDist > (lastApoDist + lastPeriDist) * 0.03;
+        if (showTrajRef.current && lastHasApsides && isOval) {
+          const distanceText = (d: number) => (isSolarRef.current ? '' : ` (${d.toFixed(0)} AU)`);
           const pScr = project3D(lastPeriX, 0, lastPeriZ);
           if (pScr.visible) {
             ctx.fillStyle = '#22c55e';
             ctx.beginPath();
             ctx.arc(pScr.x, pScr.y, 4.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.font = 'bold 10px JetBrains Mono';
-            ctx.fillText(`Pe (${lastPeriDist.toFixed(0)} AU)`, pScr.x + 7, pScr.y + 3);
+            ctx.font = 'bold 11px "Space Grotesk", "Noto Sans Devanagari", sans-serif';
+            ctx.fillText(t('Closest') + distanceText(lastPeriDist), pScr.x + 7, pScr.y + 3);
           }
 
           const aScr = project3D(lastApoX, 0, lastApoZ);
@@ -1607,11 +1729,12 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
             ctx.beginPath();
             ctx.arc(aScr.x, aScr.y, 4.5, 0, Math.PI * 2);
             ctx.fill();
-            ctx.font = 'bold 10px JetBrains Mono';
-            ctx.fillText(`Ap (${lastApoDist.toFixed(0)} AU)`, aScr.x + 7, aScr.y + 3);
+            ctx.font = 'bold 11px "Space Grotesk", "Noto Sans Devanagari", sans-serif';
+            ctx.fillText(t('Farthest') + distanceText(lastApoDist), aScr.x + 7, aScr.y + 3);
           }
         }
 
+        drawnLabels.length = 0;
         // 2. Planet Labels, Selection Reticles & Velocity Vectors
         for (let bIdx = 0; bIdx < currentBodies.length; bIdx++) {
           const b = currentBodies[bIdx];
@@ -1670,6 +1793,12 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
           }
           const pillX = scrX - textW / 2 - 8;
           const pillY = scrY - 22;
+          // Skip a label that would cover another one, such as the Moon's beside Earth
+          const covers = drawnLabels.some(
+            (l) => pillX < l.x + l.w + 2 && l.x < pillX + textW! + 24 && Math.abs(pillY - l.y) < 19
+          );
+          if (covers && !isSel) continue;
+          drawnLabels.push({ x: pillX, y: pillY, w: textW + 22 });
 
           ctx.fillStyle = isSel ? 'rgba(8, 51, 68, 0.88)' : 'rgba(2, 6, 23, 0.72)';
           ctx.strokeStyle = isSel ? '#00f0ff' : 'rgba(148, 163, 184, 0.3)';
@@ -1754,6 +1883,8 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         disposeObjectResources(rec.plumbLine);
       }
       bodyMeshes.clear();
+      for (const rec of orbitLines.values()) disposeObjectResources(rec.line);
+      orbitLines.clear();
 
       for (const hzRec of hzMeshes.values()) {
         disposeObjectResources(hzRec.group);
@@ -1996,9 +2127,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         onSelectBody(b.id);
         setCameraFollow(true);
         setActiveCamPreset('closeup');
-        const vRad = getVisualRadius(b, heroScale);
-        camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
-        camSphericalRef.current.desiredPitch = 0.42;
+        frameCloseUp(b);
         break;
       }
     }
@@ -2039,7 +2168,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
         <div className="absolute bottom-[8.25rem] lg:bottom-auto lg:top-20 left-2 right-16 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-auto max-w-md mx-auto z-20 pointer-events-none flex items-center justify-center gap-2 px-3 py-1.5 sm:py-2 rounded-2xl sm:rounded-full bg-cyan-950/95 border border-cyan-400/60 shadow-[0_0_25px_rgba(0,240,255,0.35)] lg:backdrop-blur-md">
           <Sparkles className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-300 animate-spin shrink-0" aria-hidden="true" />
           <span className="text-[11px] sm:text-xs font-semibold text-cyan-100 text-center">
-            {t('3D Slingshot Mode: Drag anywhere on the 3D grid to aim & launch!')}
+            {t('Slingshot is on: pull back, then let go to launch!')}
           </span>
         </div>
       )}
@@ -2122,18 +2251,14 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                     type="button"
                     onClick={() => {
                       onSelectBody(b.id);
-                      const vRad = getVisualRadius(b, heroScale);
                       camSphericalRef.current.desiredTarget.set(b.position.x, 0, b.position.y);
-                      if (cameraFollow) {
-                        camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
-                      }
+                      if (cameraFollow) frameCloseUp(b);
                     }}
                     onDoubleClick={() => {
                       onSelectBody(b.id);
                       setCameraFollow(true);
                       setActiveCamPreset('closeup');
-                      const vRad = getVisualRadius(b, heroScale);
-                      camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
+                      frameCloseUp(b);
                     }}
                     className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium transition-all ${
                       isSel
@@ -2169,11 +2294,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title={t('3D Angled Overview of the Solar System')}
+            title={t('See everything at once')}
           >
             <Move3d className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{t('Orbit')}</span>
-            <span className="hidden sm:inline">{t('3D Orbit')}</span>
+            <span className="sm:hidden">{t('All')}</span>
+            <span className="hidden sm:inline">{t('Overview')}</span>
           </button>
 
           <button
@@ -2184,11 +2309,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title={t('Low-angle side profile to see the 3D Spacetime Gravity Funnel')}
+            title={t('See from the side how heavy objects bend space')}
           >
             <Layers className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{t('Funnel')}</span>
-            <span className="hidden sm:inline">{t('Gravity Funnel')}</span>
+            <span className="sm:hidden">{t('Gravity')}</span>
+            <span className="hidden sm:inline">{t('See Gravity')}</span>
           </button>
 
           <button
@@ -2199,7 +2324,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-cyan-500 text-slate-950 font-bold shadow-md shadow-cyan-500/30'
                 : 'text-slate-300 hover:bg-slate-800'
             }`}
-            title={t('Top-Down Tactical Orbit Map')}
+            title={t('Look straight down, like a map')}
           >
             <Compass className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span className="sm:hidden">{t('Top')}</span>
@@ -2215,11 +2340,7 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 setActiveCamPreset('closeup');
                 const sel =
                   bodies.find((b) => b.id === selectedBodyId) || bodies[3] || bodies[0];
-                if (sel) {
-                  const vRad = getVisualRadius(sel, heroScale);
-                  camSphericalRef.current.desiredDistance = Math.max(18, vRad * 6.5);
-                  camSphericalRef.current.desiredPitch = 0.42;
-                }
+                if (sel) frameCloseUp(sel);
               }
             }}
             className={`px-2 sm:px-2.5 py-1 rounded-xl font-medium transition flex items-center gap-1 whitespace-nowrap ${
@@ -2244,11 +2365,11 @@ export const SpacetimeCanvas = React.memo(forwardRef<SpacetimeCanvasHandle, Spac
                 ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                 : 'bg-slate-900 text-slate-400 border border-slate-800'
             }`}
-            title={t('Toggle exaggerated 3D planet scale for visibility vs 1:1 physics scale')}
+            title={t('Draw planets bigger so they are easy to see, or smaller')}
           >
             <Maximize2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-            <span className="sm:hidden">{heroScale ? t('Hero') : '1:1'}</span>
-            <span className="hidden sm:inline">{heroScale ? t('Scale: 3D Hero') : t('Scale: 1:1 True')}</span>
+            <span className="sm:hidden">{heroScale ? t('Big') : t('Small')}</span>
+            <span className="hidden sm:inline">{heroScale ? t('Planets: Big') : t('Planets: Small')}</span>
           </button>
         </div>
       </div>
