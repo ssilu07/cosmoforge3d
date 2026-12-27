@@ -37,7 +37,6 @@ export const MONETIZATION_CONFIG = {
       type: 'inapp' as const,
       title: 'CosmoForge Pro (Lifetime)',
       subtitle: 'Unlock everything forever + Remove all ads',
-      fallbackPrice: '₹149',
       badge: 'BEST VALUE',
     },
     proMonthly: {
@@ -45,7 +44,6 @@ export const MONETIZATION_CONFIG = {
       type: 'subs' as const,
       title: 'CosmoForge Pro (Monthly)',
       subtitle: 'All features & ad-free • Cancel anytime',
-      fallbackPrice: '₹49/mo',
       badge: 'MONTHLY',
     },
   },

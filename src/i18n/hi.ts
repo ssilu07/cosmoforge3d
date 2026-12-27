@@ -217,7 +217,6 @@ export const HI: Record<string, string> = {
   'CosmoForge Pro (Monthly)': 'CosmoForge Pro (मासिक)',
   'All features & ad-free • Cancel anytime': 'सभी सुविधाएँ, बिना विज्ञापन • कभी भी रद्द करें',
   MONTHLY: 'मासिक',
-  '/mo': '/माह',
   'Restore Purchases': 'पुरानी खरीदारी वापस लाएँ',
   'Lifetime or cancel monthly anytime': 'हमेशा के लिए, या मासिक कभी भी रद्द करें',
   'Ad privacy choices': 'विज्ञापन की गोपनीयता के विकल्प',

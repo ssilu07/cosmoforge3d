@@ -35,7 +35,6 @@ export const PaywallModal: React.FC = () => {
     isTestMode,
     isBusy,
     statusMessage,
-    productDetails,
     purchaseProduct,
     restorePurchases,
     watchRewardedToUnlock,
@@ -56,10 +55,6 @@ export const PaywallModal: React.FC = () => {
 
   const proCfg = MONETIZATION_CONFIG.products.proUnlock;
   const monthlyCfg = MONETIZATION_CONFIG.products.proMonthly;
-  const proPrice = productDetails[proCfg.id]?.formattedPrice || proCfg.fallbackPrice;
-  const monthlyPrice = productDetails[monthlyCfg.id]?.formattedPrice
-    ? `${productDetails[monthlyCfg.id].formattedPrice}${t('/mo')}`
-    : monthlyCfg.fallbackPrice;
 
   const canWatchRewarded = Boolean(paywallRequest.featureKey);
 
@@ -173,13 +168,11 @@ export const PaywallModal: React.FC = () => {
                 {t(proCfg.subtitle)}
               </div>
             </div>
-            <div className="text-right shrink-0 ml-2">
-              <span className="block text-[9px] font-mono uppercase font-extrabold bg-slate-950/15 px-1.5 py-0.5 rounded-full mb-0.5">
+            <div className="text-right shrink-0 ml-2 flex items-center gap-1.5">
+              <span className="block text-[9px] font-mono uppercase font-extrabold bg-slate-950/15 px-2 py-1 rounded-full">
                 {t(proCfg.badge)}
               </span>
-              <span className="text-base font-black font-mono">
-                {isPro ? '✓' : proPrice}
-              </span>
+              {isPro && <span className="text-base font-black font-mono">✓</span>}
             </div>
           </button>
 
@@ -199,11 +192,8 @@ export const PaywallModal: React.FC = () => {
                 <div className="text-[11px] text-slate-400">{t(monthlyCfg.subtitle)}</div>
               </div>
               <div className="text-right shrink-0 ml-2">
-                <span className="block text-[9px] font-mono uppercase font-bold text-cyan-300/90 mb-0.5">
+                <span className="block text-[9px] font-mono uppercase font-bold text-cyan-300/90 bg-cyan-500/15 border border-cyan-400/30 px-2 py-1 rounded-full">
                   {t(monthlyCfg.badge)}
-                </span>
-                <span className="text-sm font-bold font-mono text-cyan-300">
-                  {monthlyPrice}
                 </span>
               </div>
             </button>
